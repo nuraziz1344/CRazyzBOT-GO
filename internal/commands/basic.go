@@ -31,6 +31,7 @@ func HandleHelp(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, ar
 	*Media Tools*
 	- /sticker (s, stiker) - Convert image, video, or document media to sticker
 	- /sticker2 (s2) - Sticker conversion with stronger compression for large files
+	- /soundsticker (ss, soundstiker) - Create an animated sticker with sound from a video
 	- /toimg - Convert sticker to image or GIF output
 	- /ocr - Extract text from an image
 

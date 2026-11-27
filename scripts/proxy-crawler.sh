@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 echo "============================================"
-echo "  CRazyzBOT Proxy Crawler Test"
+echo "  CRazyzBOT Proxy Crawler"
 echo "============================================"
 echo ""
 
@@ -18,16 +18,16 @@ COUNTRY="${PROXY_COUNTRY:-ID}"
 echo "🌍 Country preference: $COUNTRY"
 echo ""
 
-echo "🏗️  Building proxytest..."
-go build -o /tmp/proxytest ./cmd/proxytest/ 2>&1
+echo "🏗️  Building proxy-crawler..."
+go build -o /tmp/proxy-crawler ./cmd/proxy-crawler/ 2>&1
 echo "✅ Build OK"
 echo ""
 
 echo "🚀 Running proxy crawler..."
-echo "   (This fetches the Indonesian source + tests a few proxies)"
+echo "   (This fetches Indonesian sources + tests a few proxies)"
 echo "   (May take 30-60s depending on proxy responsiveness)"
 echo ""
-/tmp/proxytest
+/tmp/proxy-crawler
 
 echo ""
 echo "============================================"

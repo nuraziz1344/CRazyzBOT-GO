@@ -3,10 +3,15 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"time"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+	_ "github.com/joho/godotenv/autoload"
+
 	"crazyzbot-go/internal/proxy"
+	"crazyzbot-go/internal/storage"
 )
 
 func main() {
@@ -20,12 +25,20 @@ func main() {
 
 	fmt.Printf("🚀 Starting proxy crawler (preferred country: %s)\n\n", country)
 
-	pm := proxy.NewManager(country, 30*time.Minute)
+	dsn := os.Getenv("POSTGRES_DSN")
+	if dsn == "" {
+		log.Fatal("POSTGRES_DSN is required to persist the proxy pool")
+	}
+	store, err := storage.NewPostgresSubscriptionStore(ctx, dsn)
+	if err != nil {
+		log.Fatalf("failed to initialize PostgreSQL storage: %v", err)
+	}
+	defer store.Close()
 
-	// Do an immediate refresh
+	pm := proxy.NewManager(country, 30*time.Minute)
+	pm.SetStore(store)
 	pm.Refresh(ctx)
 
-	// Show pool stats
 	stats := pm.PoolStats()
 	fmt.Printf("📊 Pool stats:\n")
 	fmt.Printf("   Total proxies: %d\n", stats["total"])
@@ -38,28 +51,24 @@ func main() {
 	}
 	fmt.Println()
 
-	// Pick and show some Indonesian proxies
 	fmt.Println("🔍 Sampling random proxies (Indonesian-first):")
 	for i := 0; i < 10; i++ {
 		p := pm.GetRandomCountry(true)
 		if p == nil {
 			break
 		}
-		fmt.Printf("   %d. %s (source: %s, ID: %v)\n", i+1, p.Address, p.Source, isIndonesianIP(p.Address))
+		fmt.Printf("   %d. %s (source: %s)\n", i+1, p.Address, p.Source)
 	}
 
-	// Test a few proxies
-	fmt.Println("\n🧪 Testing proxies (3s timeout each)...")
-	testCount := 0
-	passCount := 0
+	fmt.Println("\n🧪 Testing proxies (5s timeout each)...")
+	testCount, passCount := 0, 0
 	for i := 0; i < 10; i++ {
 		p := pm.GetRandom()
 		if p == nil {
 			break
 		}
 		testCount++
-		ok := pm.TestProxy(p.Address)
-		if ok {
+		if pm.TestProxy(p.Address) {
 			passCount++
 			fmt.Printf("   ✅ %s\n", p.Address)
 		} else {
@@ -67,30 +76,4 @@ func main() {
 		}
 	}
 	fmt.Printf("\n📈 Test results: %d/%d proxies working\n", passCount, testCount)
-}
-
-// isIndonesianIP duplicated here for standalone testing
-func isIndonesianIP(addr string) bool {
-	host := addr
-	for i := len(addr) - 1; i >= 0; i-- {
-		if addr[i] == ':' {
-			host = addr[:i]
-			break
-		}
-	}
-	ranges := []struct{ start, end int }{
-		{36, 36}, {103, 103}, {110, 111}, {112, 119},
-		{124, 125}, {180, 181}, {182, 185}, {202, 203},
-		{210, 211}, {222, 223},
-	}
-	firstOctet := 0
-	if _, err := fmt.Sscanf(host, "%d", &firstOctet); err != nil {
-		return false
-	}
-	for _, r := range ranges {
-		if firstOctet >= r.start && firstOctet <= r.end {
-			return true
-		}
-	}
-	return false
 }

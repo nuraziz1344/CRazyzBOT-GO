@@ -1,0 +1,164 @@
+package commands
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"crazyzbot-go/internal/dto"
+	"crazyzbot-go/internal/helper"
+	"crazyzbot-go/internal/logutil"
+	"crazyzbot-go/internal/storage"
+
+	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
+)
+
+// videoExtensions are filename extensions treated as a video when a document's
+// mimetype is missing or generic (e.g. application/octet-stream).
+var videoExtensions = map[string]bool{
+	".mp4":  true,
+	".mkv":  true,
+	".webm": true,
+	".mov":  true,
+	".m4v":  true,
+	".avi":  true,
+	".3gp":  true,
+}
+
+// isVideoDocument reports whether a document carries a video, judged by the
+// declared mimetype, the sniffed content type, or the filename extension.
+func isVideoDocument(filename, mimetype, sniffed string) bool {
+	if strings.HasPrefix(mimetype, "video/") || strings.HasPrefix(sniffed, "video/") {
+		return true
+	}
+	return videoExtensions[strings.ToLower(filepath.Ext(filename))]
+}
+
+// buildSoundStickerMediaTimeout bounds the ffmpeg/ffprobe work so a corrupt
+// or oversized video cannot hang the command.
+const buildSoundStickerMediaTimeout = 60 * time.Second
+
+// maxSoundStickerInputSize is the largest video accepted as sound sticker
+// input, checked before the media is downloaded into memory.
+const maxSoundStickerInputSize = 50 * 1024 * 1024 // 50MB
+
+// buildSoundStickerFromVideo converts a local video file into the WebP and Ogg
+// parts of a sound sticker, stamping the pack metadata onto the WebP.
+func buildSoundStickerFromVideo(ctx context.Context, inputPath, packName string) ([]byte, []byte, float64, error) {
+	ctx, cancel := context.WithTimeout(ctx, buildSoundStickerMediaTimeout)
+	defer cancel()
+	webp, ogg, seconds, err := helper.BuildSoundStickerMedia(ctx, inputPath)
+	if err != nil {
+		return nil, nil, 0, err
+	}
+	webp, err = addStickerMetadata(webp, resolveStickerPackName(packName), resolveStickerAuthor())
+	if err != nil {
+		slog.Warn("Failed to add sticker metadata", "error", err)
+	}
+	return webp, ogg, seconds, nil
+}
+
+// resolveSoundStickerMedia finds a video source in the command message itself
+// (video message or document containing a video) or in the quoted message.
+func resolveSoundStickerMedia(msg *dto.ParsedMsg) (*whatsmeow.DownloadableMessage, dto.MediaType, string, bool) {
+	if msg.MediaType == dto.MediaVideo && msg.Media != nil {
+		return msg.Media, dto.MediaVideo, "", true
+	}
+	if msg.MediaType == dto.MediaDocument && msg.Media != nil {
+		return msg.Media, dto.MediaDocument, msg.MediaFilename, true
+	}
+
+	if msg.QuotedMessage == nil {
+		return nil, "", "", false
+	}
+	quotedMsg := helper.ParseQuotedMessage(msg.QuotedMessage)
+	if quotedMsg.MediaType == dto.MediaVideo && quotedMsg.Media != nil {
+		return quotedMsg.Media, dto.MediaVideo, "", true
+	}
+	if quotedMsg.MediaType == dto.MediaDocument && quotedMsg.Media != nil {
+		return quotedMsg.Media, dto.MediaDocument, quotedMsg.MediaFilename, true
+	}
+	return nil, "", "", false
+}
+
+func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
+	logutil.Info(ctx, "Soundsticker command", "pack", resolveStickerPackName(packName), "from", msg.From.String())
+
+	media, mediaType, filename, ok := resolveSoundStickerMedia(msg)
+	if !ok {
+		logutil.Warn(ctx, "No media found for sound sticker")
+		helper.SendTextMessage(ctx, c, msg.From, "Please send or reply to a video with this command to create a sound sticker.", buildQuotedMessage(msg))
+		return
+	}
+
+	// size is the sender-declared length; an unknown type or missing length
+	// stays 0 and is not rejected here.
+	var size uint64
+	switch m := (*media).(type) {
+	case *waE2E.VideoMessage:
+		size = m.GetFileLength()
+	case *waE2E.DocumentMessage:
+		size = m.GetFileLength()
+	}
+	if size > maxSoundStickerInputSize {
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Video too large (%.1f MB). Sound stickers accept videos up to %d MB; try a shorter or smaller video.", float64(size)/(1024*1024), maxSoundStickerInputSize/(1024*1024)), buildQuotedMessage(msg))
+		return
+	}
+
+	mediaBytes, err := c.Download(ctx, *media)
+	if err != nil {
+		logutil.Error(ctx, "Error downloading media", "error", err)
+		return
+	}
+
+	if mediaType == dto.MediaDocument && !isVideoDocument(filename, "", http.DetectContentType(mediaBytes)) {
+		helper.SendTextMessage(ctx, c, msg.From, "Please send or reply to a video (not an image or GIF) to create a sound sticker.", buildQuotedMessage(msg))
+		return
+	}
+
+	// For mkv/mov documents that sniff as application/octet-stream, fall back
+	// to the filename extension.
+	ext := ".mp4"
+	if mediaType == dto.MediaDocument {
+		sniffed := http.DetectContentType(mediaBytes)
+		if sniffed == "application/octet-stream" {
+			if e := filepath.Ext(filename); videoExtensions[strings.ToLower(e)] {
+				ext = e
+			}
+		}
+	}
+
+	inputPath := helper.Temp(ext)
+	defer os.Remove(inputPath)
+	if err := os.WriteFile(inputPath, mediaBytes, 0644); err != nil {
+		logutil.Error(ctx, "Error writing temp file", "error", err)
+		return
+	}
+
+	webp, ogg, seconds, err := buildSoundStickerFromVideo(ctx, inputPath, packName)
+	if err != nil {
+		if errors.Is(err, helper.ErrNoAudio) {
+			helper.SendTextMessage(ctx, c, msg.From, "This video has no audio, so there is nothing to put in a sound sticker.", buildQuotedMessage(msg))
+			return
+		}
+		logutil.Error(ctx, "Error building sound sticker", "error", err)
+		return
+	}
+
+	if len(webp) > maxStickerSize {
+		sizeMB := float64(len(webp)) / (1024 * 1024)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Sound sticker too large (%.2f MB). Compression like /sticker2 is not available for sound stickers; try a shorter or smaller video.", sizeMB), buildQuotedMessage(msg))
+		return
+	}
+
+	if err := helper.SendSoundStickerMessage(ctx, c, msg.From, webp, ogg, seconds, true, buildQuotedMessage(msg)); err != nil {
+		logutil.Error(ctx, "Error sending sound sticker", "error", err)
+	}
+}

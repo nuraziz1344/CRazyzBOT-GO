@@ -66,6 +66,24 @@ func NewManager(preferredCountry string, refreshInterval time.Duration) *Manager
 			Country: "ID",
 			Parser:  parseDitatompelHTML,
 		},
+		{
+			Name:    "databay-indonesia-http",
+			URL:     "https://cdn.jsdelivr.net/gh/databay-labs/free-proxy-list/by-country/id/http.txt",
+			Country: "ID",
+			Parser:  parseProxyLines,
+		},
+		{
+			Name:    "hproxy-indonesia",
+			URL:     "https://raw.githubusercontent.com/hproxy-com/free-proxy-list/main/by-country/ID.txt",
+			Country: "ID",
+			Parser:  parseProxyLines,
+		},
+		{
+			Name:    "proxyscrape-indonesia-http",
+			URL:     "https://api.proxyscrape.com/v2/?request=getproxies&protocol=http&country=ID&ssl=all&anonymity=all",
+			Country: "ID",
+			Parser:  parseProxyLines,
+		},
 	}
 
 	return m
@@ -148,6 +166,14 @@ func (m *Manager) Refresh(ctx context.Context) {
 			unique = append(unique, p)
 		}
 	}
+
+	reachable := m.filterReachable(ctx, unique)
+	if len(reachable) == 0 {
+		logutil.Warn(ctx, "Proxy: no reachable proxies found, keeping old pool")
+		return
+	}
+	logutil.Info(ctx, "Proxy: reachable candidates", "count", len(reachable), "tested", len(unique))
+	unique = reachable
 
 	m.mu.Lock()
 	m.pool = unique
@@ -255,6 +281,10 @@ func (m *Manager) NewHTTPTransport() http.RoundTripper {
 
 // TestProxy checks if a proxy is working by making a request to a known endpoint
 func (m *Manager) TestProxy(addr string) bool {
+	return m.testProxy(context.Background(), addr)
+}
+
+func (m *Manager) testProxy(ctx context.Context, addr string) bool {
 	proxyURL, err := url.Parse("http://" + addr)
 	if err != nil {
 		return false
@@ -267,7 +297,7 @@ func (m *Manager) TestProxy(addr string) bool {
 		},
 	}
 
-	req, err := http.NewRequest("GET", "http://httpbin.org/ip", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", "http://httpbin.org/ip", nil)
 	if err != nil {
 		return false
 	}
@@ -279,6 +309,56 @@ func (m *Manager) TestProxy(addr string) bool {
 	}
 	defer resp.Body.Close()
 	return resp.StatusCode == 200
+}
+
+// filterReachable probes candidates concurrently and returns only proxies that
+// successfully answer the proxy test endpoint. The worker limit prevents a
+// large public list from exhausting local sockets or file descriptors.
+func (m *Manager) filterReachable(ctx context.Context, candidates []Proxy) []Proxy {
+	const workers = 32
+	type result struct {
+		index int
+		proxy Proxy
+	}
+
+	jobs := make(chan int)
+	results := make(chan result, len(candidates))
+	var wg sync.WaitGroup
+	workerCount := workers
+	if len(candidates) < workerCount {
+		workerCount = len(candidates)
+	}
+	for i := 0; i < workerCount; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				if m.testProxy(ctx, candidates[index].Address) {
+					results <- result{index: index, proxy: candidates[index]}
+				}
+			}
+		}()
+	}
+
+	for index := range candidates {
+		select {
+		case jobs <- index:
+		case <-ctx.Done():
+			close(jobs)
+			wg.Wait()
+			close(results)
+			return nil
+		}
+	}
+	close(jobs)
+	wg.Wait()
+	close(results)
+
+	reachable := make([]Proxy, 0, len(results))
+	for result := range results {
+		reachable = append(reachable, result.proxy)
+	}
+	return reachable
 }
 
 // PreferredCountry returns the configured preferred country code
@@ -342,6 +422,33 @@ func (m *Manager) fetchSource(ctx context.Context, src Source) ([]string, error)
 }
 
 var hostPortPattern = regexp.MustCompile(`(?m)(?:^|[^0-9])((?:[0-9]{1,3}\.){3}[0-9]{1,3}):([0-9]{1,5})(?:[^0-9]|$)`)
+
+func parseProxyLines(body string) []string {
+	proxies := make([]string, 0)
+	seen := make(map[string]struct{})
+	for _, line := range strings.Split(body, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		matches := hostPortPattern.FindStringSubmatch(line)
+		if len(matches) != 3 {
+			continue
+		}
+		ip := net.ParseIP(matches[1])
+		port, err := strconv.Atoi(matches[2])
+		if ip == nil || err != nil || port < 1 || port > 65535 {
+			continue
+		}
+		address := net.JoinHostPort(ip.String(), strconv.Itoa(port))
+		if _, ok := seen[address]; ok {
+			continue
+		}
+		seen[address] = struct{}{}
+		proxies = append(proxies, address)
+	}
+	return proxies
+}
 
 // parseDitatompelHTML extracts host:port values from the public Indonesia
 // table. The page renders each record over several lines, so parsing the
