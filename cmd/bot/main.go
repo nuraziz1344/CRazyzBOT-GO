@@ -105,7 +105,7 @@ func main() {
 	registry.Register("yts2", downloaderHandler.HandleYTSearch2)
 	registry.Register("ytdl3", downloaderHandler.HandleYoutubeDL3)
 	registry.Register("ytdl", downloaderHandler.HandleDownloader)
-	registry.Register("ytdl2", downloaderHandler.HandleYoutubeDLP, "ytdlp", "ytdlnis")
+	registry.Register("ytdl2", downloaderHandler.HandleYoutubeDLP, "ytdlp")
 	registry.Register("tiktok", downloaderHandler.HandleDownloader, "t")
 	registry.Register("instagram", downloaderHandler.HandleDownloader, "ig", "igdl")
 	registry.Register("facebook", downloaderHandler.HandleDownloader, "fb", "fbdl")
@@ -157,13 +157,16 @@ func main() {
 		}
 	}
 
-	earthquake.StartScheduler(ctx, client, earthquakeService, subscriptionStore)
-	prayer.StartScheduler(ctx, client, prayerService, subscriptionStore)
-
 	c := make(chan os.Signal, 1)
 	signal.Notify(c, os.Interrupt, syscall.SIGTERM, syscall.SIGINT)
+
+	earthquake.StartScheduler(ctx, client, earthquakeService, subscriptionStore)
+	prayer.StartScheduler(ctx, client, prayerService, subscriptionStore)
+	ytDlpUpdaterDone := downloader.StartYtDlpUpdater(ctx)
+
 	<-c
 	cancel()
 
 	client.Disconnect()
+	<-ytDlpUpdaterDone
 }

@@ -19,6 +19,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 		ffmpeg \
 		imagemagick \
 		libimage-exiftool-perl \
+		python3 \
 		webp \
         wget \
         curl \
