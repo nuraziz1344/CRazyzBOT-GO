@@ -15,7 +15,6 @@ import (
 	"net/url"
 	"os/exec"
 	"regexp"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -119,7 +118,7 @@ func (s *Service) Resolve(ctx context.Context, rawURL string) ([]*services.Downl
 	case "twitter":
 		return s.downloadTwitter(ctx, rawURL)
 	case "youtube":
-		return s.downloadYouTubeV2(ctx, rawURL)
+		return s.downloadYouTube(ctx, rawURL)
 	default:
 		return nil, fmt.Errorf("unsupported downloader URL")
 	}
@@ -211,118 +210,6 @@ func (s *Service) downloadTwitter(ctx context.Context, rawURL string) ([]*servic
 		return nil, errors.New("no Twitter media found")
 	}
 	return s.resultsFromMedia(ctx, "twitter", media, "Twitter media")
-}
-
-func (s *Service) downloadYouTubeV2(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
-	videoID := extractYouTubeVideoID(rawURL)
-	if videoID == "" {
-		return nil, errors.New("invalid YouTube URL")
-	}
-
-	infoReq := map[string]string{"videoId": videoID}
-	infoBody, _ := json.Marshal(infoReq)
-	body, _, err := s.doRequest(ctx, http.MethodPost, "https://embed.dlsrv.online/api/info", bytes.NewReader(infoBody), map[string]string{
-		"Accept":       "*/*",
-		"Content-Type": "application/json",
-		"Referer":      "https://embed.dlsrv.online/v1/full?videoId=" + videoID,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("YouTube info failed: %w", err)
-	}
-
-	var info struct {
-		Status string `json:"status"`
-		Info   struct {
-			Title   string `json:"title"`
-			Formats []struct {
-				Type     string      `json:"type"`
-				Quality  string      `json:"quality"`
-				Format   string      `json:"format"`
-				FileSize interface{} `json:"fileSize"`
-			} `json:"formats"`
-		} `json:"info"`
-	}
-	if err := json.Unmarshal(body, &info); err != nil || info.Status != "info" {
-		return nil, errors.New("invalid YouTube info response")
-	}
-
-	quality := pickYouTubeQuality(info.Info.Formats)
-	if quality == "" {
-		quality = "360"
-	}
-
-	downloadReq := map[string]string{"videoId": videoID, "format": "mp4", "quality": quality}
-	downloadBody, _ := json.Marshal(downloadReq)
-	resolved, err := s.resolveDlsrv(ctx, "https://embed.dlsrv.online/api/download/mp4", downloadBody, videoID)
-	mimeType := "video/mp4"
-	mediaType := "video"
-	if err != nil || resolved.URL == "" {
-		audioReq := map[string]string{"videoId": videoID, "format": "mp3", "quality": "128"}
-		audioBody, _ := json.Marshal(audioReq)
-		resolved, err = s.resolveDlsrv(ctx, "https://embed.dlsrv.online/api/download/mp3", audioBody, videoID)
-		mimeType = "audio/mpeg"
-		mediaType = "audio"
-	}
-	if err != nil {
-		return nil, fmt.Errorf("YouTube download link failed: %w", err)
-	}
-
-	data, contentType, err := s.fetchBytes(ctx, resolved.URL)
-	if err != nil {
-		return nil, err
-	}
-	if contentType != "" {
-		mimeType = contentType
-	}
-	title := info.Info.Title
-	if title == "" {
-		title = "YouTube video"
-	}
-	filename := resolved.Filename
-	if filename == "" {
-		filename = sanitizeFilename(title)
-		if mediaType == "audio" {
-			filename += ".mp3"
-		} else {
-			filename += ".mp4"
-		}
-	}
-
-	return []*services.DownloadResult{{
-		Type:     mediaType,
-		URL:      resolved.URL,
-		Title:    title,
-		Caption:  title,
-		MimeType: mimeType,
-		Filename: filename,
-		Provider: "youtube",
-		Buffer:   data,
-	}}, nil
-}
-
-type dlsrvResponse struct {
-	URL      string `json:"url"`
-	Filename string `json:"filename"`
-	Status   string `json:"status"`
-}
-
-func (s *Service) resolveDlsrv(ctx context.Context, endpoint string, body []byte, videoID string) (*dlsrvResponse, error) {
-	resBody, _, err := s.doRequest(ctx, http.MethodPost, endpoint, bytes.NewReader(body), map[string]string{
-		"Accept":       "*/*",
-		"Content-Type": "application/json",
-		"Referer":      "https://embed.dlsrv.online/v1/full?videoId=" + videoID,
-	})
-	if err != nil {
-		return nil, err
-	}
-	var resolved dlsrvResponse
-	if err := json.Unmarshal(resBody, &resolved); err != nil {
-		return nil, err
-	}
-	if resolved.URL == "" {
-		return nil, fmt.Errorf("empty download URL")
-	}
-	return &resolved, nil
 }
 
 func (s *Service) postSnapSave(ctx context.Context, endpoint string, origin string, referer string, rawURL string) (string, error) {
@@ -943,74 +830,6 @@ func extractInputValue(content string, name string) string {
 		}
 	}
 	return ""
-}
-
-func extractYouTubeVideoID(rawURL string) string {
-	patterns := []string{
-		`(?:youtube\.com/watch\?v=|youtu\.be/)([a-zA-Z0-9_-]{11})`,
-		`youtube\.com/embed/([a-zA-Z0-9_-]{11})`,
-		`youtube\.com/v/([a-zA-Z0-9_-]{11})`,
-		`youtube\.com/shorts/([a-zA-Z0-9_-]{11})`,
-	}
-	for _, pattern := range patterns {
-		re := regexp.MustCompile(pattern)
-		if match := re.FindStringSubmatch(rawURL); len(match) > 1 {
-			return match[1]
-		}
-	}
-	return ""
-}
-
-func pickYouTubeQuality(formats []struct {
-	Type     string      `json:"type"`
-	Quality  string      `json:"quality"`
-	Format   string      `json:"format"`
-	FileSize interface{} `json:"fileSize"`
-}) string {
-	qualities := make([]int, 0)
-	for _, format := range formats {
-		if format.Type != "video" || strings.ToLower(format.Format) != "mp4" {
-			continue
-		}
-		size := int64FromAny(format.FileSize)
-		if size > maxDownloadSize {
-			continue
-		}
-		quality := strings.TrimSuffix(format.Quality, "p")
-		value, err := strconv.Atoi(quality)
-		if err == nil {
-			qualities = append(qualities, value)
-		}
-	}
-	if len(qualities) == 0 {
-		return ""
-	}
-	sort.Ints(qualities)
-	preferred := []int{480, 360, 720}
-	for _, target := range preferred {
-		for _, quality := range qualities {
-			if quality == target {
-				return strconv.Itoa(quality)
-			}
-		}
-	}
-	return strconv.Itoa(qualities[0])
-}
-
-func int64FromAny(value interface{}) int64 {
-	switch v := value.(type) {
-	case float64:
-		return int64(v)
-	case int64:
-		return v
-	case int:
-		return int64(v)
-	case string:
-		parsed, _ := strconv.ParseInt(v, 10, 64)
-		return parsed
-	default:
-		return 0
-	}
 }
 
 func normalizeSnapSaveURL(raw string) string {

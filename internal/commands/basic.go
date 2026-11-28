@@ -41,7 +41,8 @@ func HandleHelp(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, ar
 	*Downloader*
 	- /yts <query> - Search YouTube
 	- /ytdl <url> - Download from supported video links
-	- /ytdl2 <url> - Download YouTube using the scraper provider
+	- /ytdl2 (ytdlp, ytdlnis) <url> - Download YouTube using yt-dlp
+	- /ytdl3 <url> - Download YouTube using Tool77
 	- /tiktok (t) <url> - Download TikTok media
 	- /instagram (ig, igdl) <url> - Download Instagram media
 	- /facebook (fb, fbdl) <url> - Download Facebook media

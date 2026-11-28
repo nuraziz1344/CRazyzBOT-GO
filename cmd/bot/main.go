@@ -104,7 +104,7 @@ func main() {
 	registry.Register("yts2", downloaderHandler.HandleYTSearch2)
 	registry.Register("ytdl3", downloaderHandler.HandleYoutubeDL3)
 	registry.Register("ytdl", downloaderHandler.HandleDownloader)
-	registry.Register("ytdl2", downloaderHandler.HandleDownloader)
+	registry.Register("ytdl2", downloaderHandler.HandleYoutubeDLP, "ytdlp", "ytdlnis")
 	registry.Register("tiktok", downloaderHandler.HandleDownloader, "t")
 	registry.Register("instagram", downloaderHandler.HandleDownloader, "ig", "igdl")
 	registry.Register("facebook", downloaderHandler.HandleDownloader, "fb", "fbdl")

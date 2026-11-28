@@ -98,6 +98,30 @@ func formatDuration(seconds int) string {
 	return fmt.Sprintf("%d:%02d", mins, secs)
 }
 
+func (h *DownloaderHandler) HandleYoutubeDLP(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
+	logutil.Debug(ctx, "YoutubeDLP command", "url", args, "from", msg.From.String())
+	url := args
+	if url == "" {
+		helper.SendTextMessage(ctx, c, msg.From, "Usage: /ytdl2 <youtube-url>", nil)
+		return
+	}
+
+	helper.SendTextMessage(ctx, c, msg.From, "Processing...", nil)
+
+	result, err := h.service.DownloadYouTubeViaYtDlp(ctx, url)
+	if err != nil {
+		logutil.Error(ctx, "YoutubeDLP failed", "url", url, "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		return
+	}
+
+	if err := sendDownloadResult(ctx, c, msg, result, true); err != nil {
+		logutil.Error(ctx, "YoutubeDLP send error", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", nil)
+		return
+	}
+}
+
 func (h *DownloaderHandler) HandleYoutubeDL3(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "YoutubeDL3 command", "url", args, "from", msg.From.String())
 	url := args
