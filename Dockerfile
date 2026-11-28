@@ -15,6 +15,7 @@ FROM debian:bookworm-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
 		ca-certificates \
+		tzdata \
 		ffmpeg \
 		imagemagick \
 		libimage-exiftool-perl \
@@ -47,6 +48,7 @@ RUN mkdir -p /app/data/tmp \
 	> /usr/local/bin/magick \
 	&& chmod +x /usr/local/bin/magick
 
+ENV TZ=Asia/Jakarta
 ENV LOG_LEVEL=warn
 
 CMD ["/app/crazyzbot"]
