@@ -22,18 +22,18 @@ func HandleSubs(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, ar
 
 	if !isOwner(msg) {
 		logutil.Debug(ctx, "Unauthorized /subs attempt", "from", msg.From.String(), "phone", msg.Phone)
-		helper.SendTextMessage(ctx, c, msg.From, "❌ This command is restricted to the bot owner.", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "❌ This command is restricted to the bot owner.", msg.AsQuoted())
 		return
 	}
 
 	reply, err := buildSubsCountMessage(ctx, store)
 	if err != nil {
 		logutil.Error(ctx, "Failed to list subscriptions", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, reply, nil)
+	helper.SendTextMessage(ctx, c, msg.From, reply, msg.AsQuoted())
 }
 
 func isOwner(msg *dto.ParsedMsg) bool {

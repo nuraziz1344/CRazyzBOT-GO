@@ -67,5 +67,5 @@ func HandleHelp(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, ar
 	- Send a sticker in private chat to auto-convert it with /toimg
 	- Earthquake alerts and prayer reminders run automatically when configured for subscribed users
 	`
-	helper.SendTextMessage(ctx, c, msg.From, helpText, nil)
+	helper.SendTextMessage(ctx, c, msg.From, helpText, msg.AsQuoted())
 }

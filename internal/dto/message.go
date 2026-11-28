@@ -49,3 +49,15 @@ type Quoted struct {
 	StanzaID      *types.MessageID
 	Participant   *string
 }
+
+func (msg *ParsedMsg) AsQuoted() *Quoted {
+	if msg == nil || msg.Message == nil {
+		return nil
+	}
+
+	return &Quoted{
+		QuotedMessage: msg.Message,
+		StanzaID:      &msg.StanzaID,
+		Participant:   &msg.Participant,
+	}
+}

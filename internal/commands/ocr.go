@@ -27,14 +27,14 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 	}
 
 	if media == nil {
-		helper.SendTextMessage(ctx, c, msg.From, "Please send/reply to an image with /ocr", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Please send/reply to an image with /ocr", msg.AsQuoted())
 		return
 	}
 
 	data, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "OCR download failed", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to download image", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Failed to download image", msg.AsQuoted())
 		return
 	}
 
@@ -43,7 +43,7 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 	err = os.WriteFile(tempFile, data, 0644)
 	if err != nil {
 		logutil.Error(ctx, "OCR temp file write failed", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to save temp file", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Failed to save temp file", msg.AsQuoted())
 		return
 	}
 	defer os.Remove(tempFile)
@@ -51,7 +51,7 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 	text, err := ocr.Recognize(tempFile)
 	if err != nil {
 		logutil.Error(ctx, "OCR recognition failed", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -59,5 +59,5 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 		text = "No text detected."
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, text, nil)
+	helper.SendTextMessage(ctx, c, msg.From, text, msg.AsQuoted())
 }

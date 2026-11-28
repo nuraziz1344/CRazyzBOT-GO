@@ -33,12 +33,12 @@ func HandleEarthquake(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedM
 	events, err := store.ListRecentEarthquakes(ctx, recentEarthquakeCount)
 	if err != nil {
 		logutil.Error(ctx, "Failed to list recent earthquakes", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	text := buildEarthquakeMessage(ctx, msg.From.String(), events, store)
-	helper.SendTextMessage(ctx, c, msg.From, text, nil)
+	helper.SendTextMessage(ctx, c, msg.From, text, msg.AsQuoted())
 }
 
 func buildEarthquakeMessage(ctx context.Context, jid string, events []storage.EarthquakeEvent, store storage.Store) string {
@@ -72,20 +72,20 @@ func handleEarthquakeSubscribe(ctx context.Context, c *whatsmeow.Client, msg *dt
 	logutil.Info(ctx, "Earthquake subscribe", "jid", msg.From.String())
 	if err := store.SetEarthquakeSubscription(ctx, msg.From.String(), true); err != nil {
 		logutil.Error(ctx, "Earthquake subscribe failed", "jid", msg.From.String(), "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to subscribe: %v", err), nil)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to subscribe: %v", err), msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "✅ Subscribed to earthquake notifications", nil)
+	helper.SendTextMessage(ctx, c, msg.From, "✅ Subscribed to earthquake notifications", msg.AsQuoted())
 }
 
 func handleEarthquakeUnsubscribe(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, store storage.Store) {
 	logutil.Info(ctx, "Earthquake unsubscribe", "jid", msg.From.String())
 	if err := store.SetEarthquakeSubscription(ctx, msg.From.String(), false); err != nil {
 		logutil.Error(ctx, "Earthquake unsubscribe failed", "jid", msg.From.String(), "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to unsubscribe: %v", err), nil)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to unsubscribe: %v", err), msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "✅ Unsubscribed from earthquake notifications", nil)
+	helper.SendTextMessage(ctx, c, msg.From, "✅ Unsubscribed from earthquake notifications", msg.AsQuoted())
 }

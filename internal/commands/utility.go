@@ -28,7 +28,7 @@ func (h *UtilityHandler) HandleResi(ctx context.Context, c *whatsmeow.Client, ms
 	logutil.Debug(ctx, "Resi command", "args", args, "from", msg.From.String())
 	parts := strings.Split(args, " ")
 	if len(parts) < 2 {
-		helper.SendTextMessage(ctx, c, msg.From, "Usage: /cekresi <courier> <awb>", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Usage: /cekresi <courier> <awb>", msg.AsQuoted())
 		return
 	}
 
@@ -38,7 +38,7 @@ func (h *UtilityHandler) HandleResi(ctx context.Context, c *whatsmeow.Client, ms
 	res, err := h.shippingService.CheckResi(ctx, courier, awb)
 	if err != nil {
 		logutil.Error(ctx, "Shipping check failed", "courier", courier, "awb", awb, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -49,5 +49,5 @@ func (h *UtilityHandler) HandleResi(ctx context.Context, c *whatsmeow.Client, ms
 		reply += fmt.Sprintf("- %s: %s\n", h.Date, h.Description)
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, reply, nil)
+	helper.SendTextMessage(ctx, c, msg.From, reply, msg.AsQuoted())
 }

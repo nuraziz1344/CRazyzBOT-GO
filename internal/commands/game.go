@@ -13,7 +13,6 @@ import (
 	"crazyzbot-go/internal/storage"
 
 	"go.mau.fi/whatsmeow"
-	"go.mau.fi/whatsmeow/types"
 )
 
 type GameHandler struct {
@@ -54,14 +53,14 @@ func (h *GameHandler) HandleMinecraft(ctx context.Context, c *whatsmeow.Client, 
 			status, err := h.mcService.GetServerTapStatus(ctx)
 			if err != nil {
 				logutil.Error(ctx, "Minecraft server status fetch failed", "error", err)
-				helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+				helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 				return
 			}
-			h.sendMinecraftStatus(ctx, c, msg.From, "Private Server", status)
+			h.sendMinecraftStatus(ctx, c, msg, "Private Server", status)
 			return
 		}
 
-		helper.SendTextMessage(ctx, c, msg.From, "Please provide a server IP.\nExample: /mc mc.hypixel.net", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Please provide a server IP.\nExample: /mc mc.hypixel.net", msg.AsQuoted())
 		return
 	}
 
@@ -71,19 +70,19 @@ func (h *GameHandler) HandleMinecraft(ctx context.Context, c *whatsmeow.Client, 
 	status, err := h.mcService.GetStatus(ctx, ip)
 	if err != nil {
 		logutil.Error(ctx, "Minecraft server status failed", "ip", ip, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to get server status", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Failed to get server status", msg.AsQuoted())
 		return
 	}
 
 	if !status.Online {
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Server %s is offline", ip), nil)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Server %s is offline", ip), msg.AsQuoted())
 		return
 	}
 
-	h.sendMinecraftStatus(ctx, c, msg.From, ip, status)
+	h.sendMinecraftStatus(ctx, c, msg, ip, status)
 }
 
-func (h *GameHandler) sendMinecraftStatus(ctx context.Context, c *whatsmeow.Client, jid types.JID, name string, status *services.MinecraftStatus) {
+func (h *GameHandler) sendMinecraftStatus(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, name string, status *services.MinecraftStatus) {
 	res := fmt.Sprintf("Server Status: %s\n", name)
 	res += fmt.Sprintf("Version: %s\n", status.Version)
 	res += fmt.Sprintf("Players: %d/%d\n", status.PlayersOnline, status.PlayersMax)
@@ -97,5 +96,5 @@ func (h *GameHandler) sendMinecraftStatus(ctx context.Context, c *whatsmeow.Clie
 		res += fmt.Sprintf("Online Players:\n- %s\n", strings.Join(status.Players, "\n- "))
 	}
 
-	helper.SendTextMessage(ctx, c, jid, res, nil)
+	helper.SendTextMessage(ctx, c, msg.From, res, msg.AsQuoted())
 }

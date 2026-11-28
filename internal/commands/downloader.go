@@ -30,19 +30,19 @@ func NewDownloaderHandler(service *downloader.Service, proxyManager *proxy.Manag
 func (h *DownloaderHandler) HandleYTSearch(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "YTSearch command", "query", args, "from", msg.From.String())
 	if args == "" {
-		helper.SendTextMessage(ctx, c, msg.From, "Usage: /yts <query>", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Usage: /yts <query>", msg.AsQuoted())
 		return
 	}
 
 	res, err := h.service.Search(ctx, args, 5)
 	if err != nil {
 		logutil.Error(ctx, "YouTube search failed", "query", args, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	if len(res) == 0 {
-		helper.SendTextMessage(ctx, c, msg.From, "No results found", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "No results found", msg.AsQuoted())
 		return
 	}
 
@@ -52,25 +52,25 @@ func (h *DownloaderHandler) HandleYTSearch(ctx context.Context, c *whatsmeow.Cli
 	}
 	reply += "Type /ytdl <url> to download."
 
-	helper.SendTextMessage(ctx, c, msg.From, reply, nil)
+	helper.SendTextMessage(ctx, c, msg.From, reply, msg.AsQuoted())
 }
 
 func (h *DownloaderHandler) HandleYTSearch2(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "YTSearch2 command", "query", args, "from", msg.From.String())
 	if args == "" {
-		helper.SendTextMessage(ctx, c, msg.From, "Usage: /yts2 <query>", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Usage: /yts2 <query>", msg.AsQuoted())
 		return
 	}
 
 	res, err := h.service.SearchInvidious(ctx, args, 5)
 	if err != nil {
 		logutil.Error(ctx, "YouTube search (invidious) failed", "query", args, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	if len(res) == 0 {
-		helper.SendTextMessage(ctx, c, msg.From, "No results found", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "No results found", msg.AsQuoted())
 		return
 	}
 
@@ -81,7 +81,7 @@ func (h *DownloaderHandler) HandleYTSearch2(ctx context.Context, c *whatsmeow.Cl
 	}
 	reply += "Type /ytdl <url> to download."
 
-	helper.SendTextMessage(ctx, c, msg.From, reply, nil)
+	helper.SendTextMessage(ctx, c, msg.From, reply, msg.AsQuoted())
 }
 
 func formatDuration(seconds int) string {
@@ -102,22 +102,22 @@ func (h *DownloaderHandler) HandleYoutubeDLP(ctx context.Context, c *whatsmeow.C
 	logutil.Debug(ctx, "YoutubeDLP command", "url", args, "from", msg.From.String())
 	url := args
 	if url == "" {
-		helper.SendTextMessage(ctx, c, msg.From, "Usage: /ytdl2 <youtube-url>", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Usage: /ytdl2 <youtube-url>", msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "Processing...", nil)
+	helper.SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
 
 	result, err := h.service.DownloadYouTubeViaYtDlp(ctx, url)
 	if err != nil {
 		logutil.Error(ctx, "YoutubeDLP failed", "url", url, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	if err := sendDownloadResult(ctx, c, msg, result, true); err != nil {
 		logutil.Error(ctx, "YoutubeDLP send error", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", msg.AsQuoted())
 		return
 	}
 }
@@ -126,22 +126,22 @@ func (h *DownloaderHandler) HandleYoutubeDL3(ctx context.Context, c *whatsmeow.C
 	logutil.Debug(ctx, "YoutubeDL3 command", "url", args, "from", msg.From.String())
 	url := args
 	if url == "" {
-		helper.SendTextMessage(ctx, c, msg.From, "Usage: /ytdl3 <youtube-url>", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Usage: /ytdl3 <youtube-url>", msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "Processing...", nil)
+	helper.SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
 
 	result, err := h.service.DownloadYouTubeViaTool77(ctx, url)
 	if err != nil {
 		logutil.Error(ctx, "YoutubeDL3 failed", "url", url, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	if err := sendDownloadResult(ctx, c, msg, result, true); err != nil {
 		logutil.Error(ctx, "YoutubeDL3 send error", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", msg.AsQuoted())
 		return
 	}
 }
@@ -150,32 +150,32 @@ func (h *DownloaderHandler) HandleDownloader(ctx context.Context, c *whatsmeow.C
 	logutil.Debug(ctx, "Download command", "url", args, "from", msg.From.String())
 	url := args
 	if url == "" {
-		helper.SendTextMessage(ctx, c, msg.From, "Please provide a URL", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Please provide a URL", msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "Processing...", nil)
+	helper.SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
 
 	results, err := h.service.Resolve(ctx, url)
 	if err != nil {
 		if err.Error() == "invalid URL" || err.Error() == "unsupported downloader URL" {
 			logutil.Debug(ctx, "Download invalid or unsupported URL", "url", url, "error", err)
-			helper.SendTextMessage(ctx, c, msg.From, "Invalid or unsupported URL.", nil)
+			helper.SendTextMessage(ctx, c, msg.From, "Invalid or unsupported URL.", msg.AsQuoted())
 			return
 		}
 		logutil.Error(ctx, "Download resolve failed", "url", url, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 	if len(results) == 0 {
-		helper.SendTextMessage(ctx, c, msg.From, "No downloadable media found", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "No downloadable media found", msg.AsQuoted())
 		return
 	}
 
 	for i, result := range results {
 		if err := sendDownloadResult(ctx, c, msg, result, i == 0); err != nil {
 			logutil.Error(ctx, "Downloader send error", "error", err)
-			helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", nil)
+			helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", msg.AsQuoted())
 			return
 		}
 	}
@@ -183,7 +183,7 @@ func (h *DownloaderHandler) HandleDownloader(ctx context.Context, c *whatsmeow.C
 
 func (h *DownloaderHandler) HandleProxyStatus(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	if h.proxyManager == nil {
-		helper.SendTextMessage(ctx, c, msg.From, "Proxy manager is not enabled. Set PROXY_ENABLED=true in your .env file.", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Proxy manager is not enabled. Set PROXY_ENABLED=true in your .env file.", msg.AsQuoted())
 		return
 	}
 
@@ -202,26 +202,26 @@ func (h *DownloaderHandler) HandleProxyStatus(ctx context.Context, c *whatsmeow.
 	reply += fmt.Sprintf("\nPreferred country: %s\n", h.proxyManager.PreferredCountry())
 	reply += "Type /proxytest to test a random proxy."
 
-	helper.SendTextMessage(ctx, c, msg.From, reply, nil)
+	helper.SendTextMessage(ctx, c, msg.From, reply, msg.AsQuoted())
 }
 
 func (h *DownloaderHandler) HandleProxyTest(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	if h.proxyManager == nil {
-		helper.SendTextMessage(ctx, c, msg.From, "Proxy manager is not enabled.", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "Proxy manager is not enabled.", msg.AsQuoted())
 		return
 	}
 
 	proxy := h.proxyManager.GetRandom()
 	if proxy == nil {
-		helper.SendTextMessage(ctx, c, msg.From, "No proxies in pool. Try again later.", nil)
+		helper.SendTextMessage(ctx, c, msg.From, "No proxies in pool. Try again later.", msg.AsQuoted())
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Testing proxy %s...", proxy.Address), nil)
+	helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Testing proxy %s...", proxy.Address), msg.AsQuoted())
 	if h.proxyManager.TestProxy(proxy.Address) {
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("✅ Proxy %s is working!", proxy.Address), nil)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("✅ Proxy %s is working!", proxy.Address), msg.AsQuoted())
 	} else {
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("❌ Proxy %s failed to respond.", proxy.Address), nil)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("❌ Proxy %s failed to respond.", proxy.Address), msg.AsQuoted())
 	}
 }
 
@@ -237,15 +237,15 @@ func sendDownloadResult(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 	switch result.Type {
 	case "image":
 		if caption != "" {
-			return helper.SendImageMessageWithCaption(ctx, c, msg.From, &result.Buffer, caption, nil)
+			return helper.SendImageMessageWithCaption(ctx, c, msg.From, &result.Buffer, caption, msg.AsQuoted())
 		}
-		return helper.SendImageMessage(ctx, c, msg.From, &result.Buffer, nil)
+		return helper.SendImageMessage(ctx, c, msg.From, &result.Buffer, msg.AsQuoted())
 	case "video":
-		return helper.SendVideoMessage(ctx, c, msg.From, &result.Buffer, caption, nil)
+		return helper.SendVideoMessage(ctx, c, msg.From, &result.Buffer, caption, msg.AsQuoted())
 	case "audio":
-		return helper.SendAudioMessage(ctx, c, msg.From, &result.Buffer, result.MimeType, result.Filename, nil)
+		return helper.SendAudioMessage(ctx, c, msg.From, &result.Buffer, result.MimeType, result.Filename, msg.AsQuoted())
 	case "document":
-		return helper.SendDocumentMessage(ctx, c, msg.From, &result.Buffer, result.MimeType, result.Filename, caption, nil)
+		return helper.SendDocumentMessage(ctx, c, msg.From, &result.Buffer, result.MimeType, result.Filename, caption, msg.AsQuoted())
 	default:
 		return fmt.Errorf("unsupported media type: %s", result.Type)
 	}
