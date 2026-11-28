@@ -151,18 +151,6 @@ func detectProvider(rawURL string) (string, error) {
 	}
 }
 
-func (s *Service) downloadInstagram(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
-	body, err := s.postSnapSave(ctx, "https://snapsave.app/id/action.php?lang=id", "https://snapsave.app", "https://snapsave.app/id", rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("Instagram scraper failed: %w", err)
-	}
-	media := parseInstagramMedia(body)
-	if len(media) == 0 {
-		return nil, errors.New("no Instagram media found")
-	}
-	return s.resultsFromMedia(ctx, "instagram", media, "Instagram media")
-}
-
 func (s *Service) downloadFacebook(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
 	body, err := s.postSnapSave(ctx, "https://snapsave.app/action.php?lang=en", "https://snapsave.app", "https://snapsave.app/id/facebook-reels-download", rawURL)
 	if err != nil {
@@ -451,93 +439,6 @@ type anchor struct {
 	Href  string
 	Text  string
 	Attrs string
-}
-
-func parseInstagramMedia(content string) []mediaItem {
-	if items := parseInstagramDownloadItems(content); len(items) > 0 {
-		return items
-	}
-	if items := parseInstagramTable(content); len(items) > 0 {
-		return items
-	}
-	if items := parseInstagramCards(content); len(items) > 0 {
-		return items
-	}
-	return parseInstagramSingleItem(content)
-}
-
-func parseInstagramDownloadItems(content string) []mediaItem {
-	itemRe := regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*download-items[^"']*["'][^>]*>(.*?)</div>\s*</div>`)
-	items := []mediaItem{}
-	for _, match := range itemRe.FindAllStringSubmatch(content, -1) {
-		block := match[1]
-		link := firstHref(block)
-		thumb := firstImageSrc(block)
-		spanText := strings.ToLower(stripTags(block))
-		if strings.Contains(block, "<video") || strings.Contains(spanText, "video") || strings.Contains(strings.ToLower(link), ".mp4") {
-			if link != "" {
-				return []mediaItem{{Type: "video", URL: normalizeSnapSaveURL(link)}}
-			}
-			continue
-		}
-		imageURL := thumb
-		if imageURL == "" {
-			imageURL = link
-		}
-		if imageURL != "" && !strings.Contains(strings.ToLower(imageURL), ".mp4") {
-			items = append(items, mediaItem{Type: "image", URL: normalizeSnapSaveURL(imageURL)})
-		}
-	}
-	return dedupeMedia(items)
-}
-
-func parseInstagramTable(content string) []mediaItem {
-	if !strings.Contains(content, "table") {
-		return nil
-	}
-	if progressURL := firstProgressAPI(content); progressURL != "" {
-		return []mediaItem{{Type: "video", URL: normalizeSnapSaveURL(progressURL)}}
-	}
-	for _, link := range extractLinks(content) {
-		href := normalizeSnapSaveURL(link.Href)
-		if href != "" && (strings.Contains(strings.ToLower(href), ".mp4") || strings.Contains(strings.ToLower(link.Text), "download")) {
-			return []mediaItem{{Type: "video", URL: href}}
-		}
-	}
-	return nil
-}
-
-func parseInstagramCards(content string) []mediaItem {
-	cardRe := regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*card[^"']*["'][^>]*>(.*?)</div>\s*</div>`)
-	for _, match := range cardRe.FindAllStringSubmatch(content, -1) {
-		block := match[1]
-		href := normalizeSnapSaveURL(firstHref(block))
-		if href == "" {
-			continue
-		}
-		if strings.Contains(strings.ToLower(stripTags(block)), "photo") || looksLikeImageURL(href) {
-			return []mediaItem{{Type: "image", URL: href}}
-		}
-		return []mediaItem{{Type: "video", URL: href}}
-	}
-	return nil
-}
-
-func parseInstagramSingleItem(content string) []mediaItem {
-	if progressURL := firstProgressAPI(content); progressURL != "" {
-		return []mediaItem{{Type: "video", URL: normalizeSnapSaveURL(progressURL)}}
-	}
-	for _, link := range extractLinks(content) {
-		href := normalizeSnapSaveURL(link.Href)
-		if href == "" || strings.HasPrefix(href, "#") || !isLikelyMediaDownload(href, link.Text, link.Attrs) {
-			continue
-		}
-		if strings.Contains(strings.ToLower(link.Text), "photo") || looksLikeImageURL(href) {
-			return []mediaItem{{Type: "image", URL: href}}
-		}
-		return []mediaItem{{Type: "video", URL: href}}
-	}
-	return nil
 }
 
 func parseFacebookMedia(content string) []mediaItem {
