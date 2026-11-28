@@ -111,6 +111,7 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 		return
 	}
 
+	helper.SendProcessingMessage(ctx, c, msg)
 	mediaBytes, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "Error downloading media", "error", err)

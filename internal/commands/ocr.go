@@ -31,6 +31,7 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 		return
 	}
 
+	helper.SendProcessingMessage(ctx, c, msg)
 	data, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "OCR download failed", "error", err)

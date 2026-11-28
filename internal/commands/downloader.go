@@ -106,7 +106,7 @@ func (h *DownloaderHandler) HandleYoutubeDLP(ctx context.Context, c *whatsmeow.C
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
+	helper.SendProcessingMessage(ctx, c, msg)
 
 	result, err := h.service.DownloadYouTubeViaYtDlp(ctx, url)
 	if err != nil {
@@ -130,7 +130,7 @@ func (h *DownloaderHandler) HandleYoutubeDL3(ctx context.Context, c *whatsmeow.C
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
+	helper.SendProcessingMessage(ctx, c, msg)
 
 	result, err := h.service.DownloadYouTubeViaTool77(ctx, url)
 	if err != nil {
@@ -154,7 +154,7 @@ func (h *DownloaderHandler) HandleDownloader(ctx context.Context, c *whatsmeow.C
 		return
 	}
 
-	helper.SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
+	helper.SendProcessingMessage(ctx, c, msg)
 
 	results, err := h.service.Resolve(ctx, url)
 	if err != nil {

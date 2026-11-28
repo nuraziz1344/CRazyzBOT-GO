@@ -56,6 +56,10 @@ func SendTextMessage(ctx context.Context, c *whatsmeow.Client, JID types.JID, te
 	}
 }
 
+func SendProcessingMessage(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg) {
+	SendTextMessage(ctx, c, msg.From, "Processing...", msg.AsQuoted())
+}
+
 func SendStickerMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, media *[]byte, isAnimated bool, quoted *dto.Quoted) error {
 	var err error
 

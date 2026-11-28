@@ -30,6 +30,7 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 		return
 	}
 
+	helper.SendProcessingMessage(ctx, c, msg)
 	res, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "Error downloading media", "error", err)
@@ -77,6 +78,7 @@ func HandleSticker2(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg
 		return
 	}
 
+	helper.SendProcessingMessage(ctx, c, msg)
 	res, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "Error downloading media", "error", err)

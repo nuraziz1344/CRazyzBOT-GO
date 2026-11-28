@@ -40,6 +40,7 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 		return
 	}
 
+	helper.SendProcessingMessage(ctx, c, msg)
 	bytes, err := c.Download(ctx, *sticker)
 	if err != nil {
 		helper.SendTextMessage(ctx, c, msg.From, "Failed to download sticker.", nil)
