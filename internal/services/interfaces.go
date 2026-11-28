@@ -20,6 +20,7 @@ type PrayerSchedule struct {
 
 type PrayerProvider interface {
 	GetCityID(ctx context.Context, city string) (string, error)
+	GetCityByID(ctx context.Context, cityID string) (*City, error)
 	SearchCity(ctx context.Context, keyword string) ([]City, error)
 	GetSchedule(ctx context.Context, cityID string) (*PrayerSchedule, error)
 }

@@ -5,14 +5,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"time"
 
 	"crazyzbot-go/internal/services"
 )
 
+const defaultBaseURL = "https://api.myquran.com/v2"
+
 type CityResponse struct {
 	Status bool   `json:"status"`
 	Data   []City `json:"data"`
+}
+
+type CityDetailResponse struct {
+	Status bool `json:"status"`
+	Data   City `json:"data"`
 }
 
 type City struct {
@@ -37,10 +45,58 @@ type Schedule struct {
 	Tanggal string `json:"tanggal"`
 }
 
-type Service struct{}
+type Service struct {
+	baseURL    string
+	httpClient *http.Client
+}
 
 func NewService() *Service {
 	return &Service{}
+}
+
+func (s *Service) apiBaseURL() string {
+	if s.baseURL != "" {
+		return s.baseURL
+	}
+	return defaultBaseURL
+}
+
+func (s *Service) client() *http.Client {
+	if s.httpClient != nil {
+		return s.httpClient
+	}
+	return http.DefaultClient
+}
+
+func (s *Service) GetCityByID(ctx context.Context, cityID string) (*services.City, error) {
+	endpoint := fmt.Sprintf("%s/sholat/kota/%s", s.apiBaseURL(), url.PathEscape(cityID))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := s.client().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("unexpected status code %d for city %s", resp.StatusCode, cityID)
+	}
+
+	var res CityDetailResponse
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, err
+	}
+	if !res.Status || res.Data.ID == "" {
+		return nil, fmt.Errorf("city not found: %s", cityID)
+	}
+
+	return &services.City{
+		ID:     res.Data.ID,
+		Lokasi: res.Data.Lokasi,
+	}, nil
 }
 
 func (s *Service) GetCityID(ctx context.Context, city string) (string, error) {

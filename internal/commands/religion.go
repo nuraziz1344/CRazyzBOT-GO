@@ -26,8 +26,8 @@ func NewReligionHandler(prayerService services.PrayerProvider) *ReligionHandler 
 
 func (h *ReligionHandler) HandlePrayer(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "Prayer schedule command", "args", args, "from", msg.From.String())
-	if args == "" {
-		helper.SendTextMessage(ctx, c, msg.From, "Usage:\n/sholat <city name>\n/sholat listkota <keyword>\n/sholat subscribe <city name>\n/sholat unsub", nil)
+	if strings.TrimSpace(args) == "" {
+		helper.SendTextMessage(ctx, c, msg.From, h.buildPrayerUsageMessage(ctx, msg.From.String(), store), nil)
 		return
 	}
 
@@ -134,6 +134,32 @@ func (h *ReligionHandler) handlePrayerSubscribe(ctx context.Context, c *whatsmeo
 	}
 
 	helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("✅ Subscribed to prayer notifications for: %s", city.Lokasi), nil)
+}
+
+func (h *ReligionHandler) buildPrayerUsageMessage(ctx context.Context, jid string, store storage.Store) string {
+	usage := "Usage:\n/sholat <city name>\n/sholat listkota <keyword>\n/sholat subscribe <city name>\n/sholat unsub"
+	if store == nil {
+		return usage
+	}
+
+	cityID, err := store.GetPrayerSubscription(ctx, jid)
+	if err != nil {
+		logutil.Error(ctx, "Failed to get prayer subscription", "jid", jid, "error", err)
+		return usage
+	}
+
+	if cityID == "" {
+		return usage + "\n\nSubscription Status: ❌ Not subscribed"
+	}
+
+	display := cityID
+	if h.prayerService != nil {
+		if city, err := h.prayerService.GetCityByID(ctx, cityID); err == nil && city != nil && city.Lokasi != "" {
+			display = city.Lokasi
+		}
+	}
+
+	return fmt.Sprintf("%s\n\nSubscription Status: ✅ Subscribed (%s)", usage, display)
 }
 
 func (h *ReligionHandler) handlePrayerUnsubscribe(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, store storage.Store) {

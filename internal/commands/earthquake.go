@@ -37,18 +37,35 @@ func HandleEarthquake(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedM
 		return
 	}
 
+	text := buildEarthquakeMessage(ctx, msg.From.String(), events, store)
+	helper.SendTextMessage(ctx, c, msg.From, text, nil)
+}
+
+func buildEarthquakeMessage(ctx context.Context, jid string, events []storage.EarthquakeEvent, store storage.Store) string {
+	subscribed := false
+	if store != nil {
+		var err error
+		subscribed, err = store.IsEarthquakeSubscribed(ctx, jid)
+		if err != nil {
+			logutil.Error(ctx, "Failed to get earthquake subscription", "jid", jid, "error", err)
+			subscribed = false
+		}
+	}
+
+	footer := "Subscription Status: ❌ Not subscribed\nUse /gempa subscribe to get notified automatically."
+	if subscribed {
+		footer = "Subscription Status: ✅ Subscribed\nUse /gempa unsub to unsubscribe."
+	}
+
 	if len(events) == 0 {
-		helper.SendTextMessage(ctx, c, msg.From, "No earthquake data recorded yet. Try again after the next poll.\n\nUse /gempa subscribe to get notified when a new earthquake is detected.", nil)
-		return
+		return "No earthquake data recorded yet. Try again after the next poll.\n\n" + footer
 	}
 
 	parts := make([]string, 0, len(events))
 	for _, ev := range events {
 		parts = append(parts, earthquake.FormatEvent(ev))
 	}
-	text := strings.Join(parts, "\n\n") + "\n\nUse /gempa subscribe to get notified automatically."
-
-	helper.SendTextMessage(ctx, c, msg.From, text, nil)
+	return strings.Join(parts, "\n\n") + "\n\n" + footer
 }
 
 func handleEarthquakeSubscribe(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, store storage.Store) {
