@@ -115,6 +115,7 @@ func main() {
 
 	registry.Register("proxystatus", downloaderHandler.HandleProxyStatus, "proxypool")
 	registry.Register("proxytest", downloaderHandler.HandleProxyTest)
+	registry.Register("subs", commands.HandleSubs, "subscribers", "subcount")
 
 	// Initialize Handler
 	botHandler := handler.NewBotHandler(client, cfg, registry)
