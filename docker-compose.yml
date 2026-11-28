@@ -19,11 +19,8 @@ services:
     build:
       context: .
     restart: unless-stopped
-    command: /bin/sh -c "mkdir -p /app/data/tmp && exec /app/crazyzbot"
     env_file:
       - .env
-    environment:
-      - POSTGRES_DSN=postgres://${POSTGRES_USER:-crazyzbot}:${POSTGRES_PASSWORD:-crazyzbot}@postgres:5432/${POSTGRES_DB:-crazyzbot}?sslmode=disable
     volumes:
       - ./data:/app/data
     stdin_open: true

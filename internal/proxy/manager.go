@@ -37,6 +37,8 @@ type Manager struct {
 	sources          []Source
 	preferredCountry string // ISO code to prefer, e.g. "ID" for Indonesia
 	store            storage.ProxyStore
+	probeURL         string   // endpoint used to test proxy reachability
+	refreshing       bool     // true while a Refresh is running, guards against overlap
 }
 
 // Source defines a proxy list source
@@ -57,6 +59,7 @@ func NewManager(preferredCountry string, refreshInterval time.Duration) *Manager
 		refreshInterval:  refreshInterval,
 		testTimeout:      5 * time.Second,
 		preferredCountry: strings.ToUpper(preferredCountry),
+		probeURL:         "http://httpbin.org/ip",
 	}
 
 	m.sources = []Source{
@@ -94,28 +97,14 @@ func (m *Manager) SetStore(store storage.ProxyStore) {
 	m.store = store
 }
 
-// Start begins periodic proxy refresh in a background goroutine
+// Start loads the persisted pool synchronously and spawns a background
+// goroutine that performs the first refresh and then periodic refreshes, so
+// the caller is never blocked on network I/O.
 func (m *Manager) Start(ctx context.Context) {
-	if m.store != nil {
-		proxies, err := m.store.LoadProxyPool(ctx)
-		if err != nil {
-			logutil.Warn(ctx, "Proxy: failed to load persisted pool", "error", err)
-		} else if len(proxies) > 0 {
-			m.mu.Lock()
-			m.pool = make([]Proxy, 0, len(proxies))
-			for _, p := range proxies {
-				m.pool = append(m.pool, Proxy{Address: p.Address, Country: p.Country, Source: p.Source})
-			}
-			m.lastRefresh = proxies[0].LastSeen
-			m.mu.Unlock()
-			logutil.Info(ctx, "Proxy: loaded persisted pool", "count", len(proxies))
-		}
-	}
-
-	// Do an immediate first refresh
-	m.Refresh(ctx)
+	m.loadPersistedPool(ctx)
 
 	go func() {
+		m.Refresh(ctx)
 		ticker := time.NewTicker(m.refreshInterval)
 		defer ticker.Stop()
 
@@ -130,8 +119,64 @@ func (m *Manager) Start(ctx context.Context) {
 	}()
 }
 
-// Refresh fetches proxy lists from all sources and updates the pool
+// loadPersistedPool seeds the in-memory pool from the store so the pool is
+// usable before the first background refresh completes.
+func (m *Manager) loadPersistedPool(ctx context.Context) {
+	if m.store == nil {
+		return
+	}
+
+	proxies, err := m.store.LoadProxyPool(ctx)
+	if err != nil {
+		logutil.Warn(ctx, "Proxy: failed to load persisted pool", "error", err)
+		return
+	}
+	if len(proxies) == 0 {
+		return
+	}
+
+	m.mu.Lock()
+	m.pool = make([]Proxy, 0, len(proxies))
+	for _, p := range proxies {
+		m.pool = append(m.pool, Proxy{Address: p.Address, Country: p.Country, Source: p.Source})
+	}
+	m.lastRefresh = proxies[0].LastSeen
+	m.mu.Unlock()
+	logutil.Info(ctx, "Proxy: loaded persisted pool", "count", len(proxies))
+}
+
+// Refresh fetches proxy lists from all sources and updates the pool. It is
+// safe to call manually while the background loop runs: overlapping refreshes
+// are skipped.
 func (m *Manager) Refresh(ctx context.Context) {
+	if !m.beginRefresh() {
+		logutil.Info(ctx, "Proxy: refresh already in progress, skipping")
+		return
+	}
+	defer m.endRefresh()
+
+	m.doRefresh(ctx)
+}
+
+func (m *Manager) beginRefresh() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.refreshing {
+		return false
+	}
+	m.refreshing = true
+	return true
+}
+
+func (m *Manager) endRefresh() {
+	m.mu.Lock()
+	m.refreshing = false
+	m.mu.Unlock()
+}
+
+// doRefresh holds the actual refresh logic. It assumes the caller serialized
+// concurrent invocations.
+func (m *Manager) doRefresh(ctx context.Context) {
 	logutil.Info(ctx, "Proxy: refreshing proxy list from sources", "sources", len(m.sources))
 
 	var allProxies []Proxy
@@ -297,7 +342,7 @@ func (m *Manager) testProxy(ctx context.Context, addr string) bool {
 		},
 	}
 
-	req, err := http.NewRequestWithContext(ctx, "GET", "http://httpbin.org/ip", nil)
+	req, err := http.NewRequestWithContext(ctx, "GET", m.probeURL, nil)
 	if err != nil {
 		return false
 	}
