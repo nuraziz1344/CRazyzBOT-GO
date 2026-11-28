@@ -152,83 +152,6 @@ func detectProvider(rawURL string) (string, error) {
 	}
 }
 
-func (s *Service) downloadTikTok(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
-	body, headers, err := s.doRequest(ctx, http.MethodGet, "https://musicaldown.com", nil, map[string]string{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to open MusicalDown: %w", err)
-	}
-
-	fields := extractInputs(string(body))
-	if len(fields) == 0 {
-		return nil, errors.New("failed to prepare TikTok request")
-	}
-	first := true
-	for name := range fields {
-		if first {
-			fields[name] = rawURL
-			first = false
-		}
-	}
-
-	cookie := firstCookie(headers.Get("set-cookie"))
-	values := url.Values{}
-	for key, value := range fields {
-		values.Set(key, value)
-	}
-	postBody := strings.NewReader(values.Encode())
-	resultBody, _, err := s.doRequest(ctx, http.MethodPost, "https://musicaldown.com/download", postBody, map[string]string{
-		"Content-Type": "application/x-www-form-urlencoded",
-		"Cookie":       cookie,
-		"Origin":       "https://musidown.com/download",
-		"Referer":      "https://musidown.com/download/en",
-	})
-	if err != nil {
-		return nil, fmt.Errorf("TikTok scraper failed: %w", err)
-	}
-
-	content := string(resultBody)
-	images := extractTikTokSlideImages(content)
-	if len(images) > 0 {
-		return s.resultsFromURLs(ctx, "tiktok", "image", images, "TikTok slideshow", "")
-	}
-
-	links := extractLinks(content)
-	videoSD := ""
-	videoHD := ""
-	musicURL := ""
-	for _, link := range links {
-		if link.Href == "" || link.Href == "#modal2" {
-			continue
-		}
-		dataEvent := strings.ToLower(attrValue(link.Attrs, "data-event"))
-		switch {
-		case videoHD == "" && strings.Contains(dataEvent, "hd"):
-			videoHD = link.Href
-		case videoSD == "" && strings.Contains(dataEvent, "mp4"):
-			videoSD = link.Href
-		case musicURL == "" && strings.Contains(link.Href, "type=mp3"):
-			musicURL = link.Href
-		}
-	}
-	videoURL := videoSD
-	if videoURL == "" {
-		videoURL = videoHD
-	}
-
-	title := textBetween(content, `<p class="video-desc">`, `</p>`)
-	if title == "" {
-		title = "TikTok video"
-	}
-	if videoURL != "" {
-		return s.resultsFromURLs(ctx, "tiktok", "video", []string{html.UnescapeString(videoURL)}, title, title)
-	}
-	if musicURL != "" {
-		return s.resultsFromURLs(ctx, "tiktok", "audio", []string{html.UnescapeString(musicURL)}, title, sanitizeFilename(title)+".mp3")
-	}
-
-	return nil, errors.New("no TikTok media found")
-}
-
 func (s *Service) downloadInstagram(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
 	body, err := s.postSnapSave(ctx, "https://snapsave.app/id/action.php?lang=id", "https://snapsave.app", "https://snapsave.app/id", rawURL)
 	if err != nil {
@@ -1156,28 +1079,6 @@ func dedupeMedia(items []mediaItem) []mediaItem {
 		result = append(result, item)
 	}
 	return result
-}
-
-func extractTikTokSlideImages(content string) []string {
-	containerRe := regexp.MustCompile(`(?is)<div[^>]+class=["']col\s+s12\s+m3["'][^>]*>(.*?)</div>`)
-	imageRe := regexp.MustCompile(`(?is)<img[^>]+src=["']([^"']+)["']`)
-	seen := map[string]bool{}
-	images := []string{}
-	for _, container := range containerRe.FindAllStringSubmatch(content, -1) {
-		if len(container) < 2 {
-			continue
-		}
-		match := imageRe.FindStringSubmatch(container[1])
-		if len(match) < 2 {
-			continue
-		}
-		imageURL := html.UnescapeString(match[1])
-		if imageURL != "" && strings.HasPrefix(imageURL, "http") && !seen[imageURL] {
-			seen[imageURL] = true
-			images = append(images, imageURL)
-		}
-	}
-	return images
 }
 
 func uniqueStrings(matches [][]string, group int) []string {
