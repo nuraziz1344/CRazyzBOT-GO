@@ -1,0 +1,25 @@
+# Version control
+.git
+.gitignore
+.github
+
+# Local config and secrets
+.env
+docker-compose.yml
+
+# Not needed inside the image
+.dockerignore
+Dockerfile
+docker-compose.example.yml
+scripts
+ffmpeg.txt
+
+# Local artifacts
+AIO-Downloader
+data
+vendor
+*.log
+*.db
+/bot
+/proxy-crawler
+/proxytest

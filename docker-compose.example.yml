@@ -19,7 +19,6 @@ services:
     build:
       context: .
     restart: unless-stopped
-    command: /bin/sh -c "mkdir -p /app/data/tmp && exec /app/crazyzbot"
     env_file:
       - .env
     environment:
