@@ -36,12 +36,31 @@ func parseLevel(level string) slog.Level {
 	}
 }
 
+type stdoutWriter struct{}
+
+func (stdoutWriter) Write(p []byte) (int, error) {
+	return os.Stdout.Write(p)
+}
+
+var lifecycleLogger = slog.New(slog.NewJSONHandler(stdoutWriter{}, &slog.HandlerOptions{
+	Level: slog.LevelInfo,
+}))
+
 // InitJSONLogger configures the global slog logger to output structured JSON to stdout.
 func InitJSONLogger(level string) {
 	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
 		Level: parseLevel(level),
 	})
 	slog.SetDefault(slog.New(handler))
+}
+
+// Lifecycle logs startup and connection milestones as INFO JSON regardless of LOG_LEVEL.
+func Lifecycle(ctx context.Context, msg string, args ...any) {
+	logger := lifecycleLogger
+	if logID := GetLogID(ctx); logID != "" {
+		logger = logger.With("logID", logID)
+	}
+	logger.Info(msg, args...)
 }
 
 type waLogger struct {

@@ -30,7 +30,7 @@ func main() {
 	logutil.InitJSONLogger(os.Getenv("LOG_LEVEL"))
 	cfg := config.LoadConfig()
 
-	slog.Info("Starting BOT...")
+	logutil.Lifecycle(context.Background(), "Starting BOT...")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -74,7 +74,7 @@ func main() {
 		proxyManager = proxy.NewManager(cfg.ProxyCountry, cfg.ProxyRefreshInterval)
 		proxyManager.SetStore(subscriptionStore)
 		proxyManager.Start(ctx)
-		logutil.Info(ctx, "Proxy manager started", "country", cfg.ProxyCountry, "refresh", cfg.ProxyRefreshInterval.String())
+		logutil.Lifecycle(ctx, "Proxy manager started", "country", cfg.ProxyCountry, "refresh", cfg.ProxyRefreshInterval.String())
 		downloaderOpts = append(downloaderOpts, downloader.WithProxyManager(proxyManager))
 	}
 	downloaderService := downloader.NewService(downloaderOpts...)
@@ -133,9 +133,9 @@ func main() {
 			switch evt.Event {
 			case "code":
 				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-				slog.Info("QR code generated", "code", evt.Code)
+				logutil.Lifecycle(ctx, "QR code generated", "code", evt.Code)
 			case "success":
-				slog.Info("WhatsApp login successful", "event", evt.Event)
+				logutil.Lifecycle(ctx, "WhatsApp login successful", "event", evt.Event)
 			case "timeout":
 				slog.Warn("WhatsApp QR login timed out", "event", evt.Event)
 			case "error":
@@ -144,7 +144,7 @@ func main() {
 				if evt.Error != nil {
 					slog.Warn("WhatsApp login event", "event", evt.Event, "error", evt.Error)
 				} else {
-					slog.Info("WhatsApp login event", "event", evt.Event)
+					logutil.Lifecycle(ctx, "WhatsApp login event", "event", evt.Event)
 				}
 			}
 		}

@@ -2,7 +2,6 @@ package handler
 
 import (
 	"context"
-	"log/slog"
 	"strings"
 	"time"
 
@@ -35,7 +34,7 @@ func (h *BotHandler) EventHandler(evt any) {
 	case *events.Message:
 		h.handleMessage(v)
 	case *events.Connected:
-		slog.Info("BOT Connected!")
+		logutil.Lifecycle(context.Background(), "BOT Connected!")
 	}
 }
 

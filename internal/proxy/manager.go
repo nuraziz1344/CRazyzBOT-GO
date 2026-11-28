@@ -142,7 +142,7 @@ func (m *Manager) loadPersistedPool(ctx context.Context) {
 	}
 	m.lastRefresh = proxies[0].LastSeen
 	m.mu.Unlock()
-	logutil.Info(ctx, "Proxy: loaded persisted pool", "count", len(proxies))
+	logutil.Lifecycle(ctx, "Proxy: loaded persisted pool", "count", len(proxies))
 }
 
 // Refresh fetches proxy lists from all sources and updates the pool. It is
