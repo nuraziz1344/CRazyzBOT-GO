@@ -5,9 +5,9 @@
 # local artifact
 vendor
 *_test.go
+docker-compose.*.yml
 
 # local environment
-docker-compose.yml
 .env
 
 # binary output
