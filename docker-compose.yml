@@ -21,6 +21,8 @@ services:
     restart: unless-stopped
     env_file:
       - .env
+    environment:
+      TZ: ${TZ:-Asia/Jakarta}
     volumes:
       - ./data:/app/data
     stdin_open: true

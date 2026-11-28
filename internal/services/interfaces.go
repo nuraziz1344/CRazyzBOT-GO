@@ -9,6 +9,8 @@ type City struct {
 
 type PrayerSchedule struct {
 	CityID  string
+	Lokasi  string
+	Daerah  string
 	Date    string
 	Imsak   string
 	Fajr    string

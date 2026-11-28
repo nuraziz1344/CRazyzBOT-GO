@@ -59,12 +59,74 @@ func (c *cityIDCache) resolve(ctx context.Context, service *Service, nameOrID st
 	return id, nil
 }
 
+type scheduleCacheKey struct {
+	cityID string
+	date   string
+}
+
+type prayerCache struct {
+	mu        sync.RWMutex
+	locations map[string]*time.Location
+	schedules map[scheduleCacheKey]*services.PrayerSchedule
+}
+
+func newPrayerCache() *prayerCache {
+	return &prayerCache{
+		locations: make(map[string]*time.Location),
+		schedules: make(map[scheduleCacheKey]*services.PrayerSchedule),
+	}
+}
+
+func (c *prayerCache) getLocation(cityID string) *time.Location {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.locations[cityID]
+}
+
+func (c *prayerCache) setLocation(cityID string, loc *time.Location) {
+	c.mu.Lock()
+	c.locations[cityID] = loc
+	c.mu.Unlock()
+}
+
+func (c *prayerCache) getOrFetchSchedule(ctx context.Context, service *Service, cityID string, date time.Time) (*services.PrayerSchedule, error) {
+	key := scheduleCacheKey{cityID: cityID, date: date.Format("2006-01-02")}
+	c.mu.RLock()
+	sched, ok := c.schedules[key]
+	c.mu.RUnlock()
+	if ok {
+		return sched, nil
+	}
+
+	sched, err := service.GetScheduleByDate(ctx, cityID, date)
+	if err != nil {
+		return nil, err
+	}
+
+	c.mu.Lock()
+	c.schedules[key] = sched
+	c.mu.Unlock()
+	return sched, nil
+}
+
+func (c *prayerCache) prune(now time.Time) {
+	minDate := now.In(LocationForRegion("")).Format("2006-01-02")
+	c.mu.Lock()
+	for k := range c.schedules {
+		if k.date < minDate {
+			delete(c.schedules, k)
+		}
+	}
+	c.mu.Unlock()
+}
+
 // StartScheduler runs the prayer notification loop. Unlike a naive per-subscriber loop, it
 // computes the next prayer time for every subscriber up front, sleeps once until the earliest
 // one is due (capped at maxSleep), then sends to everyone due at that wake — so one subscriber's
 // far-off prayer time never delays another's.
 func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Service, store storage.Store) {
-	cache := &cityIDCache{entries: make(map[string]string)}
+	cityCache := &cityIDCache{entries: make(map[string]string)}
+	schedCache := newPrayerCache()
 	lastSent := make(map[string]time.Time) // jid -> prayer time already notified, dedupes early wakes
 
 	go func() {
@@ -73,6 +135,9 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 			if logutil.GetLogID(tickCtx) == "" {
 				tickCtx = logutil.WithLogID(tickCtx)
 			}
+
+			now := time.Now()
+			schedCache.prune(now)
 
 			prayerSubs, err := store.ListPrayerSubscriptions(tickCtx)
 			if err != nil {
@@ -91,20 +156,21 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 			}
 
 			type due struct {
-				jidStr string
-				prayer *prayerTime
+				jidStr   string
+				cityName string
+				prayer   *prayerTime
 			}
 			var upcoming []due
 			earliest := time.Time{}
 
 			for jidStr, rawCity := range prayerSubs {
-				cityID, err := cache.resolve(tickCtx, service, rawCity)
+				cityID, err := cityCache.resolve(tickCtx, service, rawCity)
 				if err != nil {
 					logutil.Error(tickCtx, "Prayer scheduler error", "jid", jidStr, "city", rawCity, "error", err)
 					continue
 				}
 
-				nextPrayer, err := getNextPrayerForJID(tickCtx, service, jidStr, cityID)
+				nextPrayer, cityName, err := getNextPrayerForJID(tickCtx, service, schedCache, cityID, now)
 				if err != nil {
 					logutil.Error(tickCtx, "Prayer scheduler error", "jid", jidStr, "error", err)
 					continue
@@ -113,7 +179,7 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 					continue
 				}
 
-				upcoming = append(upcoming, due{jidStr: jidStr, prayer: nextPrayer})
+				upcoming = append(upcoming, due{jidStr: jidStr, cityName: cityName, prayer: nextPrayer})
 				if earliest.IsZero() || nextPrayer.At.Before(earliest) {
 					earliest = nextPrayer.At
 				}
@@ -143,7 +209,7 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 				return
 			}
 
-			now := time.Now()
+			now = time.Now()
 			sentCount := 0
 			for _, d := range upcoming {
 				if d.prayer.At.After(now) {
@@ -159,7 +225,7 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 					continue
 				}
 
-				message := buildPrayerMessage(d.prayer, "")
+				message := buildPrayerMessage(d.prayer, d.cityName)
 				helper.SendTextMessage(tickCtx, client, jid, message, nil)
 				lastSent[d.jidStr] = d.prayer.At
 				sentCount++
@@ -171,47 +237,55 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 	}()
 }
 
-func getNextPrayerForJID(ctx context.Context, service *Service, jidStr string, cityID string) (*prayerTime, error) {
-	now := time.Now()
-
-	pt, err := getNextPrayerForDate(ctx, service, cityID, now)
-	if err == nil && pt != nil {
-		return pt, nil
+func getNextPrayerForJID(ctx context.Context, service *Service, cache *prayerCache, cityID string, now time.Time) (*prayerTime, string, error) {
+	cityLoc := cache.getLocation(cityID)
+	if cityLoc == nil {
+		wibNow := now.In(LocationForRegion(""))
+		sched, err := cache.getOrFetchSchedule(ctx, service, cityID, wibNow)
+		if err != nil {
+			return nil, "", err
+		}
+		cityLoc = LocationForRegion(sched.Daerah)
+		cache.setLocation(cityID, cityLoc)
 	}
 
-	tomorrow := now.AddDate(0, 0, 1)
-	pt, err = getNextPrayerForDate(ctx, service, cityID, tomorrow)
+	nowInCity := now.In(cityLoc)
+	pt, cityName, err := getNextPrayerForDate(ctx, service, cache, cityID, nowInCity, cityLoc, now)
+	if err == nil && pt != nil {
+		return pt, cityName, nil
+	}
+
+	tomorrow := nowInCity.AddDate(0, 0, 1)
+	pt, cityName, err = getNextPrayerForDate(ctx, service, cache, cityID, tomorrow, cityLoc, now)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if pt == nil {
-		return nil, fmt.Errorf("no prayer time found")
+		return nil, "", fmt.Errorf("no prayer time found")
 	}
-	return pt, nil
+	return pt, cityName, nil
 }
 
-func getNextPrayerForDate(ctx context.Context, service *Service, cityID string, date time.Time) (*prayerTime, error) {
-	sched, err := service.GetScheduleByDate(ctx, cityID, date)
+func getNextPrayerForDate(ctx context.Context, service *Service, cache *prayerCache, cityID string, date time.Time, loc *time.Location, now time.Time) (*prayerTime, string, error) {
+	sched, err := cache.getOrFetchSchedule(ctx, service, cityID, date)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 
-	loc := time.Now().Location()
 	prayers := buildPrayerTimes(sched, date, loc)
 	if len(prayers) == 0 {
-		return nil, nil
+		return nil, "", nil
 	}
 
 	sort.Slice(prayers, func(i, j int) bool { return prayers[i].At.Before(prayers[j].At) })
 
-	now := time.Now()
 	for _, p := range prayers {
 		if p.At.After(now) {
-			return p, nil
+			return p, sched.Lokasi, nil
 		}
 	}
 
-	return nil, nil
+	return nil, "", nil
 }
 
 func buildPrayerTimes(sched *services.PrayerSchedule, date time.Time, loc *time.Location) []*prayerTime {
