@@ -13,6 +13,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
+	"os"
 	"os/exec"
 	"regexp"
 	"strconv"
@@ -71,7 +72,11 @@ func NewService(opts ...ServiceOption) *Service {
 // Search uses yt-dlp to search for videos
 func (s *Service) Search(ctx context.Context, query string, limit int) ([]Metadata, error) {
 	// yt-dlp "ytsearchN:query" --dump-json --flat-playlist
-	cmd := exec.CommandContext(ctx, "yt-dlp", fmt.Sprintf("ytsearch%d:%s", limit, query), "--dump-json", "--flat-playlist")
+	args := []string{fmt.Sprintf("ytsearch%d:%s", limit, query), "--dump-json", "--flat-playlist"}
+	if cookiesPath := ytDlpCookiesFile(); cookiesPath != "" {
+		args = append(args, "--cookies", cookiesPath)
+	}
+	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
 
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -761,6 +766,17 @@ func textBetween(content string, start string, end string) string {
 	}
 	value := strings.Split(parts[1], end)[0]
 	return strings.TrimSpace(html.UnescapeString(regexp.MustCompile(`(?is)<[^>]+>`).ReplaceAllString(value, "")))
+}
+
+func ytDlpCookiesFile() string {
+	for _, envKey := range []string{"COOKIES_FILE", "YTDLP_COOKIES", "INSTAGRAM_COOKIES_FILE"} {
+		if p := strings.TrimSpace(os.Getenv(envKey)); p != "" {
+			if info, err := os.Stat(p); err == nil && !info.IsDir() {
+				return p
+			}
+		}
+	}
+	return ""
 }
 
 func sanitizeFilename(value string) string {

@@ -146,7 +146,7 @@ func runYtDlp(ctx context.Context, tmpDir, targetURL, extractorArgs string) erro
 		"-o", filepath.Join(tmpDir, "video.%(ext)s"),
 	}
 
-	if cookiesPath := findCookiesFile(); cookiesPath != "" {
+	if cookiesPath := ytDlpCookiesFile(); cookiesPath != "" {
 		args = append(args, "--cookies", cookiesPath)
 	}
 	if extractorArgs != "" {
@@ -160,17 +160,6 @@ func runYtDlp(ctx context.Context, tmpDir, targetURL, extractorArgs string) erro
 		return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 	}
 	return nil
-}
-
-func findCookiesFile() string {
-	for _, envKey := range []string{"YTDLP_COOKIES", "COOKIES_FILE"} {
-		if p := strings.TrimSpace(os.Getenv(envKey)); p != "" {
-			if info, err := os.Stat(p); err == nil && !info.IsDir() {
-				return p
-			}
-		}
-	}
-	return ""
 }
 
 func isYouTubePlayerOrBotError(err error) bool {

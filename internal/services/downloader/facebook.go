@@ -318,8 +318,11 @@ func (s *Service) downloadFacebookViaYtDlp(ctx context.Context, targetURL string
 		"--no-playlist",
 		"--no-warnings",
 		"-o", outTemplate,
-		targetURL,
 	}
+	if cookiesFile := ytDlpCookiesFile(); cookiesFile != "" {
+		args = append(args, "--cookies", cookiesFile)
+	}
+	args = append(args, targetURL)
 
 	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
 	if output, err := cmd.CombinedOutput(); err != nil {

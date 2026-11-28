@@ -393,8 +393,11 @@ func (s *Service) downloadTikTokYtDlp(ctx context.Context, rawURL string) ([]*se
 		"--merge-output-format", "mp4",
 		"--max-filesize", fmt.Sprintf("%d", maxDownloadSize),
 		"-o", outTemplate,
-		"--", rawURL,
 	}
+	if cookiesFile := ytDlpCookiesFile(); cookiesFile != "" {
+		args = append(args, "--cookies", cookiesFile)
+	}
+	args = append(args, "--", rawURL)
 
 	cmd := exec.CommandContext(ctx, "yt-dlp", args...)
 	output, err := cmd.CombinedOutput()

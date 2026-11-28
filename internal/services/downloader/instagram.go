@@ -455,7 +455,7 @@ func (s *Service) downloadInstagramYtDlp(ctx context.Context, norm *igNormalized
 		"-o", outTemplate,
 	}
 
-	if cookiesFile := firstExistingFile(os.Getenv("INSTAGRAM_COOKIES_FILE"), os.Getenv("COOKIES_FILE")); cookiesFile != "" {
+	if cookiesFile := ytDlpCookiesFile(); cookiesFile != "" {
 		args = append(args, "--cookies", cookiesFile)
 	}
 	args = append(args, norm.URL)
@@ -519,19 +519,6 @@ func (s *Service) downloadInstagramYtDlp(ctx context.Context, norm *igNormalized
 		return nil, errors.New("yt-dlp output exceeded size limit or was unreadable")
 	}
 	return results, nil
-}
-
-func firstExistingFile(candidates ...string) string {
-	for _, p := range candidates {
-		p = strings.TrimSpace(p)
-		if p == "" {
-			continue
-		}
-		if info, err := os.Stat(p); err == nil && !info.IsDir() {
-			return p
-		}
-	}
-	return ""
 }
 
 // --- Tier 4: Fixed SnapSave Fallback ---
