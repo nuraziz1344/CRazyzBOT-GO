@@ -1,13 +1,17 @@
 package config
 
 import (
-	"log"
+	"log/slog"
 	"os"
 	"strconv"
 	"time"
+
+	"crazyzbot-go/internal/logutil"
 )
 
 const defaultEarthquakeMinMagnitude = 3.5
+
+var exitFunc = os.Exit
 
 type Config struct {
 	PostgresDSN            string
@@ -22,14 +26,16 @@ type Config struct {
 }
 
 func LoadConfig() *Config {
-	postgresDSN := os.Getenv("POSTGRES_DSN")
-	if postgresDSN == "" {
-		log.Fatal("POSTGRES_DSN is required")
-	}
-
 	logLevel := os.Getenv("LOG_LEVEL")
 	if logLevel == "" {
 		logLevel = "warn"
+	}
+	logutil.InitJSONLogger(logLevel)
+
+	postgresDSN := os.Getenv("POSTGRES_DSN")
+	if postgresDSN == "" {
+		slog.Error("POSTGRES_DSN is required")
+		exitFunc(1)
 	}
 
 	prefix := os.Getenv("COMMAND_PREFIX")
@@ -42,7 +48,7 @@ func LoadConfig() *Config {
 		if parsed, err := strconv.ParseFloat(raw, 64); err == nil && parsed > 0 {
 			minMagnitude = parsed
 		} else {
-			log.Printf("Invalid EARTHQUAKE_MIN_MAGNITUDE %q, using default %.1f", raw, defaultEarthquakeMinMagnitude)
+			slog.Warn("Invalid EARTHQUAKE_MIN_MAGNITUDE, using default", "value", raw, "default", defaultEarthquakeMinMagnitude)
 		}
 	}
 
@@ -57,6 +63,8 @@ func LoadConfig() *Config {
 	if val := os.Getenv("PROXY_REFRESH_INTERVAL"); val != "" {
 		if d, err := time.ParseDuration(val); err == nil {
 			refreshInterval = d
+		} else {
+			slog.Warn("Invalid PROXY_REFRESH_INTERVAL, using default", "value", val, "default", refreshInterval.String(), "error", err)
 		}
 	}
 

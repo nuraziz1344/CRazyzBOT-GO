@@ -25,7 +25,7 @@ func NewReligionHandler(prayerService services.PrayerProvider) *ReligionHandler 
 }
 
 func (h *ReligionHandler) HandlePrayer(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
-	logutil.Info(ctx, "Prayer schedule command", "args", args, "from", msg.From.String())
+	logutil.Debug(ctx, "Prayer schedule command", "args", args, "from", msg.From.String())
 	if args == "" {
 		helper.SendTextMessage(ctx, c, msg.From, "Usage:\n/sholat <city name>\n/sholat listkota <keyword>\n/sholat subscribe <city name>\n/sholat unsub", nil)
 		return
@@ -62,6 +62,7 @@ func (h *ReligionHandler) HandlePrayer(ctx context.Context, c *whatsmeow.Client,
 		}
 
 		if len(cities) == 0 {
+			logutil.Debug(ctx, "City search returned no results", "keyword", keyword)
 			helper.SendTextMessage(ctx, c, msg.From, "City not found", nil)
 			return
 		}
@@ -77,8 +78,13 @@ func (h *ReligionHandler) HandlePrayer(ctx context.Context, c *whatsmeow.Client,
 	// Assuming args is city ID or name. Since API needs ID, we should probably search first if not ID.
 	// But first try as keyword
 	cities, err := h.prayerService.SearchCity(ctx, args)
-	if err != nil || len(cities) == 0 {
-		logutil.Error(ctx, "City lookup failed", "args", args, "error", err, "count", len(cities))
+	if err != nil {
+		logutil.Error(ctx, "City lookup failed", "args", args, "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		return
+	}
+	if len(cities) == 0 {
+		logutil.Debug(ctx, "City lookup returned no results", "args", args)
 		helper.SendTextMessage(ctx, c, msg.From, "City not found", nil)
 		return
 	}
@@ -109,8 +115,13 @@ func (h *ReligionHandler) handlePrayerSubscribe(ctx context.Context, c *whatsmeo
 	}
 
 	cities, err := h.prayerService.SearchCity(ctx, cityArg)
-	if err != nil || len(cities) == 0 {
-		logutil.Error(ctx, "Prayer subscribe: city lookup failed", "city", cityArg, "error", err, "count", len(cities))
+	if err != nil {
+		logutil.Error(ctx, "Prayer subscribe: city lookup failed", "city", cityArg, "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), nil)
+		return
+	}
+	if len(cities) == 0 {
+		logutil.Debug(ctx, "Prayer subscribe: city not found", "city", cityArg)
 		helper.SendTextMessage(ctx, c, msg.From, "City not found", nil)
 		return
 	}

@@ -14,7 +14,7 @@ import (
 )
 
 func HandleTagAll(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
-	logutil.Info(ctx, "TagAll command", "group", msg.From.String(), "sender", msg.Phone)
+	logutil.Debug(ctx, "TagAll command", "group", msg.From.String(), "sender", msg.Phone)
 	if !msg.IsGroup {
 		helper.SendTextMessage(ctx, c, msg.From, "This command can only be used in groups.", nil)
 		return
@@ -53,10 +53,12 @@ func HandleTagAll(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, 
 	}
 
 	contextInfo.MentionedJID = mentionedJIDs
-	c.SendMessage(ctx, msg.From, &waE2E.Message{
+	if _, err := c.SendMessage(ctx, msg.From, &waE2E.Message{
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{
 			Text:        &message,
 			ContextInfo: contextInfo,
 		},
-	})
+	}); err != nil {
+		logutil.Error(ctx, "Failed to send tagall message", "error", err, "group", msg.From.String())
+	}
 }

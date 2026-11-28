@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -60,7 +59,7 @@ func buildSoundStickerFromVideo(ctx context.Context, inputPath, packName string)
 	}
 	webp, err = addStickerMetadata(webp, resolveStickerPackName(packName), resolveStickerAuthor())
 	if err != nil {
-		slog.Warn("Failed to add sticker metadata", "error", err)
+		logutil.Warn(ctx, "Failed to add sticker metadata", "error", err)
 	}
 	return webp, ogg, seconds, nil
 }
@@ -89,11 +88,11 @@ func resolveSoundStickerMedia(msg *dto.ParsedMsg) (*whatsmeow.DownloadableMessag
 }
 
 func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
-	logutil.Info(ctx, "Soundsticker command", "pack", resolveStickerPackName(packName), "from", msg.From.String())
+	logutil.Debug(ctx, "Soundsticker command", "pack", resolveStickerPackName(packName), "from", msg.From.String())
 
 	media, mediaType, filename, ok := resolveSoundStickerMedia(msg)
 	if !ok {
-		logutil.Warn(ctx, "No media found for sound sticker")
+		logutil.Debug(ctx, "No media found for sound sticker", "from", msg.From.String())
 		helper.SendTextMessage(ctx, c, msg.From, "Please send or reply to a video with this command to create a sound sticker.", buildQuotedMessage(msg))
 		return
 	}

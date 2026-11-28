@@ -14,7 +14,7 @@ import (
 )
 
 func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
-	logutil.Info(ctx, "OCR command", "from", msg.From.String())
+	logutil.Debug(ctx, "OCR command", "from", msg.From.String())
 	var media *whatsmeow.DownloadableMessage
 
 	if msg.MediaType == dto.MediaImage {

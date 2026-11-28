@@ -40,15 +40,15 @@ func (h *BotHandler) EventHandler(evt any) {
 }
 
 func (h *BotHandler) handleMessage(msg *events.Message) {
-	parsedMsg, ok := parseMessage(h.client, msg)
+	// Inject logID and request-scoped logger into context for traceability
+	ctx := logutil.WithLogID(context.Background())
+
+	parsedMsg, ok := parseMessage(ctx, h.client, msg)
 	if !ok {
 		return
 	}
 
-	// Inject logID and request-scoped logger into context for traceability
-	ctx := logutil.WithLogID(context.Background())
-
-	logutil.Info(ctx, "Incoming message",
+	logutil.Debug(ctx, "Incoming message",
 		"msgID", parsedMsg.StanzaID,
 		"from", parsedMsg.From,
 		"sender", parsedMsg.Phone,
@@ -59,7 +59,7 @@ func (h *BotHandler) handleMessage(msg *events.Message) {
 	h.registry.Handle(ctx, h.client, parsedMsg)
 }
 
-func parseMessage(client *whatsmeow.Client, msg *events.Message) (*dto.ParsedMsg, bool) {
+func parseMessage(ctx context.Context, client *whatsmeow.Client, msg *events.Message) (*dto.ParsedMsg, bool) {
 	if time.Since(msg.Info.Timestamp).Seconds() > 60 {
 		return nil, false
 	}
@@ -79,7 +79,7 @@ func parseMessage(client *whatsmeow.Client, msg *events.Message) (*dto.ParsedMsg
 	if strings.Contains(msg.Info.Chat.String(), "@g.us") {
 		info, err := client.GetGroupInfo(context.Background(), msg.Info.Chat)
 		if err != nil {
-			slog.Warn("Error getting group info", "error", err, "chat", msg.Info.Chat.String())
+			logutil.Warn(ctx, "Error getting group info", "error", err, "chat", msg.Info.Chat.String())
 			return nil, false
 		}
 		groupInfo = info

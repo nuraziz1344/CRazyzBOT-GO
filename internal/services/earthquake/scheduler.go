@@ -19,9 +19,14 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 		defer ticker.Stop()
 
 		checkAndNotify := func() {
-			event, err := service.GetLatest(ctx)
+			tickCtx := ctx
+			if logutil.GetLogID(tickCtx) == "" {
+				tickCtx = logutil.WithLogID(tickCtx)
+			}
+
+			event, err := service.GetLatest(tickCtx)
 			if err != nil {
-				logutil.Error(ctx, "BMKG fetch error", "error", err)
+				logutil.Error(tickCtx, "BMKG fetch error", "error", err)
 				return
 			}
 			if event == nil {
@@ -34,16 +39,16 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 
 			eventTime, ok := event.EventTime()
 			if !ok {
-				logutil.Warn(ctx, "Error parsing earthquake time", "datetime", event.DateTime)
+				logutil.Warn(tickCtx, "Error parsing earthquake time", "datetime", event.DateTime)
 				eventTime = time.Now()
 			}
 
 			meetsThreshold := service.MeetsThreshold(event.Magnitude)
 			storedEvent := event.ToStorageEvent(eventTime, meetsThreshold)
 
-			isNew, err := store.SaveEarthquakeEvent(ctx, storedEvent)
+			isNew, err := store.SaveEarthquakeEvent(tickCtx, storedEvent)
 			if err != nil {
-				logutil.Error(ctx, "Error saving earthquake event", "error", err, "id", storedEvent.ID)
+				logutil.Error(tickCtx, "Error saving earthquake event", "error", err, "id", storedEvent.ID)
 				return
 			}
 			if !isNew {
@@ -54,13 +59,13 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 				return
 			}
 			if time.Since(eventTime) > (2 * service.GetInterval()) {
-				logutil.Info(ctx, "Skipping stale earthquake event", "eventTime", eventTime)
+				logutil.Debug(tickCtx, "Skipping stale earthquake event", "eventTime", eventTime)
 				return
 			}
 
-			subscribers, err := store.ListEarthquakeSubscriptions(ctx)
+			subscribers, err := store.ListEarthquakeSubscriptions(tickCtx)
 			if err != nil {
-				logutil.Error(ctx, "Error getting earthquake subscribers", "error", err)
+				logutil.Error(tickCtx, "Error getting earthquake subscribers", "error", err)
 				return
 			}
 			if len(subscribers) == 0 {
@@ -69,7 +74,10 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 
 			var shakemap []byte
 			if storedEvent.ShakeMap != "" {
-				if img, err := service.GetShakeMap(ctx, storedEvent.ShakeMap); err == nil && len(img) > 0 {
+				img, err := service.GetShakeMap(tickCtx, storedEvent.ShakeMap)
+				if err != nil {
+					logutil.Warn(tickCtx, "Failed to fetch earthquake shakemap, sending text alert", "shakemap", storedEvent.ShakeMap, "error", err)
+				} else if len(img) > 0 {
 					shakemap = img
 				}
 			}
@@ -79,26 +87,27 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 			for _, jidStr := range subscribers {
 				jid, err := types.ParseJID(jidStr)
 				if err != nil {
-					logutil.Error(ctx, "Invalid earthquake subscriber JID", "jid", jidStr, "error", err)
+					logutil.Warn(tickCtx, "Invalid earthquake subscriber JID", "jid", jidStr, "error", err)
 					continue
 				}
 
 				var sendErr error
 				if len(shakemap) > 0 {
-					sendErr = helper.SendImageMessageWithCaption(ctx, client, jid, &shakemap, text, nil)
+					sendErr = helper.SendImageMessageWithCaption(tickCtx, client, jid, &shakemap, text, nil)
 				} else {
-					helper.SendTextMessage(ctx, client, jid, text, nil)
+					helper.SendTextMessage(tickCtx, client, jid, text, nil)
 				}
 				if sendErr != nil {
-					logutil.Error(ctx, "Error sending earthquake alert", "error", sendErr, "jid", jidStr)
+					logutil.Error(tickCtx, "Error sending earthquake alert", "error", sendErr, "jid", jidStr)
 					continue
 				}
 				notifiedAny = true
 			}
 
 			if notifiedAny {
-				if err := store.MarkEarthquakeNotified(ctx, storedEvent.ID); err != nil {
-					logutil.Error(ctx, "Error marking earthquake event notified", "error", err, "id", storedEvent.ID)
+				logutil.Info(tickCtx, "Earthquake alert dispatched", "id", storedEvent.ID, "magnitude", storedEvent.Magnitude, "subscribers", len(subscribers))
+				if err := store.MarkEarthquakeNotified(tickCtx, storedEvent.ID); err != nil {
+					logutil.Error(tickCtx, "Error marking earthquake event notified", "error", err, "id", storedEvent.ID)
 				}
 			}
 		}

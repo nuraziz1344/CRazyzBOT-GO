@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,10 +23,10 @@ import (
 const maxStickerSize = 1024 * 1024 // 1MB
 
 func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
-	logutil.Info(ctx, "Sticker command", "pack", packName, "from", msg.From.String())
+	logutil.Debug(ctx, "Sticker command", "pack", packName, "from", msg.From.String())
 	media, mediaType, ok := resolveStickerMedia(msg)
 	if !ok {
-		logutil.Warn(ctx, "No media found for sticker generation")
+		logutil.Debug(ctx, "No media found for sticker generation", "from", msg.From.String())
 		return
 	}
 
@@ -45,7 +44,7 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 	}
 	defer os.Remove(inputPath)
 
-	res, err = runStickerFFmpeg(inputPath, isAnimated, packName, false)
+	res, err = runStickerFFmpeg(ctx, inputPath, isAnimated, packName, false)
 	if err != nil {
 		logutil.Error(ctx, "Error generating sticker", "error", err)
 		return
@@ -71,10 +70,10 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 }
 
 func HandleSticker2(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
-	logutil.Info(ctx, "Sticker2 command", "pack", packName, "from", msg.From.String())
+	logutil.Debug(ctx, "Sticker2 command", "pack", packName, "from", msg.From.String())
 	media, mediaType, ok := resolveStickerMedia(msg)
 	if !ok {
-		logutil.Warn(ctx, "No media found for sticker generation")
+		logutil.Debug(ctx, "No media found for sticker generation", "from", msg.From.String())
 		return
 	}
 
@@ -92,7 +91,7 @@ func HandleSticker2(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg
 	}
 	defer os.Remove(inputPath)
 
-	res, err = runStickerFFmpeg(inputPath, isAnimated, packName, true)
+	res, err = runStickerFFmpeg(ctx, inputPath, isAnimated, packName, true)
 	if err != nil {
 		logutil.Error(ctx, "Error generating sticker with bitrate", "error", err)
 		return
@@ -159,7 +158,7 @@ func buildQuotedMessage(msg *dto.ParsedMsg) *dto.Quoted {
 	}
 }
 
-func runStickerFFmpeg(inputPath string, isAnimated bool, packName string, useBitrate bool) ([]byte, error) {
+func runStickerFFmpeg(ctx context.Context, inputPath string, isAnimated bool, packName string, useBitrate bool) ([]byte, error) {
 	tempOutput := helper.Temp(".webp")
 	defer os.Remove(tempOutput)
 
@@ -193,7 +192,7 @@ func runStickerFFmpeg(inputPath string, isAnimated bool, packName string, useBit
 
 	res, err = addStickerMetadata(res, resolveStickerPackName(packName), resolveStickerAuthor())
 	if err != nil {
-		slog.Warn("Failed to add sticker metadata", "error", err)
+		logutil.Warn(ctx, "Failed to add sticker metadata", "error", err)
 	}
 
 	return res, nil

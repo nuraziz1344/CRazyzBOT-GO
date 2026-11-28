@@ -91,6 +91,7 @@ func (r *Registry) Handle(ctx context.Context, c *whatsmeow.Client, msg *dto.Par
 			"command", cmdName,
 			"args", args,
 			"from", msg.From.String(),
+			"isGroup", msg.IsGroup,
 		)
 		go handler(ctx, c, msg, args, r.subStore)
 	}

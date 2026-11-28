@@ -19,7 +19,7 @@ const recentEarthquakeCount = 3
 // HandleEarthquake handles the /gempa command: recent earthquake history by default,
 // plus subscribe/unsub subcommands for earthquake alert notifications.
 func HandleEarthquake(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
-	logutil.Info(ctx, "Earthquake command", "args", args, "from", msg.From.String())
+	logutil.Debug(ctx, "Earthquake command", "args", args, "from", msg.From.String())
 
 	switch strings.ToLower(strings.TrimSpace(args)) {
 	case "subscribe", "sub":

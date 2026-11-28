@@ -128,7 +128,7 @@ func (m *Manager) loadPersistedPool(ctx context.Context) {
 
 	proxies, err := m.store.LoadProxyPool(ctx)
 	if err != nil {
-		logutil.Warn(ctx, "Proxy: failed to load persisted pool", "error", err)
+		logutil.Error(ctx, "Proxy: failed to load persisted pool", "error", err)
 		return
 	}
 	if len(proxies) == 0 {
@@ -149,8 +149,11 @@ func (m *Manager) loadPersistedPool(ctx context.Context) {
 // safe to call manually while the background loop runs: overlapping refreshes
 // are skipped.
 func (m *Manager) Refresh(ctx context.Context) {
+	if logutil.GetLogID(ctx) == "" {
+		ctx = logutil.WithLogID(ctx)
+	}
 	if !m.beginRefresh() {
-		logutil.Info(ctx, "Proxy: refresh already in progress, skipping")
+		logutil.Debug(ctx, "Proxy: refresh already in progress, skipping")
 		return
 	}
 	defer m.endRefresh()
@@ -177,15 +180,17 @@ func (m *Manager) endRefresh() {
 // doRefresh holds the actual refresh logic. It assumes the caller serialized
 // concurrent invocations.
 func (m *Manager) doRefresh(ctx context.Context) {
-	logutil.Info(ctx, "Proxy: refreshing proxy list from sources", "sources", len(m.sources))
+	logutil.Debug(ctx, "Proxy: refreshing proxy list from sources", "sources", len(m.sources))
 
 	var allProxies []Proxy
+	sourcesOK := 0
 	for _, src := range m.sources {
 		proxies, err := m.fetchSource(ctx, src)
 		if err != nil {
 			logutil.Warn(ctx, "Proxy: source fetch failed", "source", src.Name, "error", err)
 			continue
 		}
+		sourcesOK++
 		for _, addr := range proxies {
 			allProxies = append(allProxies, Proxy{
 				Address: addr,
@@ -200,7 +205,7 @@ func (m *Manager) doRefresh(ctx context.Context) {
 		return
 	}
 
-	logutil.Info(ctx, "Proxy: fetched total candidates", "count", len(allProxies))
+	logutil.Debug(ctx, "Proxy: fetched total candidates", "count", len(allProxies))
 
 	// Deduplicate by address
 	seen := make(map[string]bool)
@@ -217,7 +222,7 @@ func (m *Manager) doRefresh(ctx context.Context) {
 		logutil.Warn(ctx, "Proxy: no reachable proxies found, keeping old pool")
 		return
 	}
-	logutil.Info(ctx, "Proxy: reachable candidates", "count", len(reachable), "tested", len(unique))
+	logutil.Debug(ctx, "Proxy: reachable candidates", "count", len(reachable), "tested", len(unique))
 	unique = reachable
 
 	m.mu.Lock()
@@ -235,11 +240,11 @@ func (m *Manager) doRefresh(ctx context.Context) {
 			})
 		}
 		if err := m.store.ReplaceProxyPool(ctx, records); err != nil {
-			logutil.Warn(ctx, "Proxy: failed to persist pool", "error", err)
+			logutil.Error(ctx, "Proxy: failed to persist pool", "error", err)
 		}
 	}
 
-	logutil.Info(ctx, "Proxy: pool updated", "unique", len(unique), "sources_ok", len(allProxies) > 0)
+	logutil.Info(ctx, "Proxy: pool updated", "unique", len(unique), "sources_ok", sourcesOK)
 }
 
 // GetRandom returns a random proxy from the pool

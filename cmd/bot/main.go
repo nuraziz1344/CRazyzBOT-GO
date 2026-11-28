@@ -2,7 +2,7 @@ package main
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -12,7 +12,6 @@ import (
 	"github.com/mdp/qrterminal"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/store/sqlstore"
-	waLog "go.mau.fi/whatsmeow/util/log"
 
 	"crazyzbot-go/internal/commands"
 	"crazyzbot-go/internal/config"
@@ -28,29 +27,31 @@ import (
 )
 
 func main() {
+	logutil.InitJSONLogger(os.Getenv("LOG_LEVEL"))
 	cfg := config.LoadConfig()
-	logutil.InitJSONLogger(cfg.LogLevel)
 
-	log.Println("Starting BOT...")
+	slog.Info("Starting BOT...")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	dbLog := waLog.Stdout("Database", cfg.LogLevel, true)
+	dbLog := logutil.NewWaLogger("Database", cfg.LogLevel)
 
 	// Create a new Postgres-backed whatsmeow session store
 	db, err := sqlstore.New(context.Background(), "pgx", cfg.PostgresDSN, dbLog)
 	if err != nil {
-		log.Fatalf("Failed to connect to database: %v", err)
+		slog.Error("Failed to connect to database", "error", err)
+		os.Exit(1)
 	}
 
 	deviceStore, err := db.GetFirstDevice(context.Background())
 	if err != nil {
-		log.Fatalf("Failed to get device store: %v", err)
+		slog.Error("Failed to get device store", "error", err)
+		os.Exit(1)
 	}
 
 	// Log levels: ERROR, WARN, INFO, DEBUG
-	clientLog := waLog.Stdout("Client", "WARN", true)
+	clientLog := logutil.NewWaLogger("Client", "WARN")
 	client := whatsmeow.NewClient(deviceStore, clientLog)
 
 	// Initialize Services
@@ -61,7 +62,8 @@ func main() {
 	// Initialize application storage, including the persisted proxy pool.
 	subscriptionStore, err := storage.NewPostgresSubscriptionStore(context.Background(), cfg.PostgresDSN)
 	if err != nil {
-		log.Fatalf("Failed to initialize subscription storage: %v", err)
+		slog.Error("Failed to initialize subscription storage", "error", err)
+		os.Exit(1)
 	}
 	defer subscriptionStore.Close()
 
@@ -123,20 +125,33 @@ func main() {
 		qrChan, _ := client.GetQRChannel(context.Background())
 		err = client.Connect()
 		if err != nil {
-			log.Fatalf("Failed to connect: %v", err)
+			slog.Error("Failed to connect", "error", err)
+			os.Exit(1)
 		}
 		for evt := range qrChan {
-			if evt.Event == "code" {
+			switch evt.Event {
+			case "code":
 				qrterminal.GenerateHalfBlock(evt.Code, qrterminal.L, os.Stdout)
-				log.Println("QR code:", evt.Code)
-			} else {
-				log.Println("Login event:", evt.Event)
+				slog.Info("QR code generated", "code", evt.Code)
+			case "success":
+				slog.Info("WhatsApp login successful", "event", evt.Event)
+			case "timeout":
+				slog.Warn("WhatsApp QR login timed out", "event", evt.Event)
+			case "error":
+				slog.Error("WhatsApp QR login error", "event", evt.Event, "error", evt.Error)
+			default:
+				if evt.Error != nil {
+					slog.Warn("WhatsApp login event", "event", evt.Event, "error", evt.Error)
+				} else {
+					slog.Info("WhatsApp login event", "event", evt.Event)
+				}
 			}
 		}
 	} else {
 		err = client.Connect()
 		if err != nil {
-			log.Fatalf("Failed to connect: %v", err)
+			slog.Error("Failed to connect", "error", err)
+			os.Exit(1)
 		}
 	}
 

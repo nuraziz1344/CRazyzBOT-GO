@@ -2,10 +2,13 @@ package logutil
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 
 	"github.com/google/uuid"
+	waLog "go.mau.fi/whatsmeow/util/log"
 )
 
 // contextKey is a private type to avoid context key collisions.
@@ -18,26 +21,68 @@ const (
 	LoggerKey contextKey = "logger"
 )
 
+func parseLevel(level string) slog.Level {
+	switch strings.ToLower(strings.TrimSpace(level)) {
+	case "debug":
+		return slog.LevelDebug
+	case "info":
+		return slog.LevelInfo
+	case "warn", "warning":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelWarn
+	}
+}
+
 // InitJSONLogger configures the global slog logger to output structured JSON to stdout.
 func InitJSONLogger(level string) {
-	var l slog.Level
-	switch level {
-	case "debug":
-		l = slog.LevelDebug
-	case "info":
-		l = slog.LevelInfo
-	case "warn":
-		l = slog.LevelWarn
-	case "error":
-		l = slog.LevelError
-	default:
-		l = slog.LevelWarn
-	}
-
 	handler := slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{
-		Level: l,
+		Level: parseLevel(level),
 	})
 	slog.SetDefault(slog.New(handler))
+}
+
+type waLogger struct {
+	module   string
+	minLevel slog.Level
+}
+
+// NewWaLogger returns a waLog.Logger adapter that emits structured slog entries
+// with a "module" attribute and respects minLevel.
+func NewWaLogger(module, minLevel string) waLog.Logger {
+	return &waLogger{
+		module:   module,
+		minLevel: parseLevel(minLevel),
+	}
+}
+
+func (w *waLogger) logf(level slog.Level, msg string, args ...any) {
+	if level < w.minLevel {
+		return
+	}
+	logger := slog.Default()
+	if !logger.Enabled(context.Background(), level) {
+		return
+	}
+	logger.Log(context.Background(), level, fmt.Sprintf(msg, args...), "module", w.module)
+}
+
+func (w *waLogger) Errorf(msg string, args ...any) { w.logf(slog.LevelError, msg, args...) }
+func (w *waLogger) Warnf(msg string, args ...any)  { w.logf(slog.LevelWarn, msg, args...) }
+func (w *waLogger) Infof(msg string, args ...any)  { w.logf(slog.LevelInfo, msg, args...) }
+func (w *waLogger) Debugf(msg string, args ...any) { w.logf(slog.LevelDebug, msg, args...) }
+
+func (w *waLogger) Sub(module string) waLog.Logger {
+	sub := module
+	if w.module != "" {
+		sub = w.module + "/" + module
+	}
+	return &waLogger{
+		module:   sub,
+		minLevel: w.minLevel,
+	}
 }
 
 // NewID generates a new UUID v4 string for use as a log correlation ID.

@@ -3,18 +3,21 @@ package main
 import (
 	"context"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
 	_ "github.com/joho/godotenv/autoload"
 
+	"crazyzbot-go/internal/logutil"
 	"crazyzbot-go/internal/proxy"
 	"crazyzbot-go/internal/storage"
 )
 
 func main() {
+	logutil.InitJSONLogger(os.Getenv("LOG_LEVEL"))
+
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
@@ -27,11 +30,13 @@ func main() {
 
 	dsn := os.Getenv("POSTGRES_DSN")
 	if dsn == "" {
-		log.Fatal("POSTGRES_DSN is required to persist the proxy pool")
+		slog.Error("POSTGRES_DSN is required to persist the proxy pool")
+		os.Exit(1)
 	}
 	store, err := storage.NewPostgresSubscriptionStore(ctx, dsn)
 	if err != nil {
-		log.Fatalf("failed to initialize PostgreSQL storage: %v", err)
+		slog.Error("Failed to initialize PostgreSQL storage", "error", err)
+		os.Exit(1)
 	}
 	defer store.Close()
 

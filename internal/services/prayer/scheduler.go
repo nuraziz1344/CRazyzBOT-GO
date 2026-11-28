@@ -69,9 +69,14 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 
 	go func() {
 		for {
-			prayerSubs, err := store.ListPrayerSubscriptions(ctx)
+			tickCtx := ctx
+			if logutil.GetLogID(tickCtx) == "" {
+				tickCtx = logutil.WithLogID(tickCtx)
+			}
+
+			prayerSubs, err := store.ListPrayerSubscriptions(tickCtx)
 			if err != nil {
-				logutil.Error(ctx, "Prayer scheduler: failed to get prayer subscriptions", "error", err)
+				logutil.Error(tickCtx, "Prayer scheduler: failed to get prayer subscriptions", "error", err)
 				if !sleepOrDone(ctx, maxSleep) {
 					return
 				}
@@ -93,15 +98,15 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 			earliest := time.Time{}
 
 			for jidStr, rawCity := range prayerSubs {
-				cityID, err := cache.resolve(ctx, service, rawCity)
+				cityID, err := cache.resolve(tickCtx, service, rawCity)
 				if err != nil {
-					logutil.Error(ctx, "Prayer scheduler error", "jid", jidStr, "city", rawCity, "error", err)
+					logutil.Error(tickCtx, "Prayer scheduler error", "jid", jidStr, "city", rawCity, "error", err)
 					continue
 				}
 
-				nextPrayer, err := getNextPrayerForJID(ctx, service, jidStr, cityID)
+				nextPrayer, err := getNextPrayerForJID(tickCtx, service, jidStr, cityID)
 				if err != nil {
-					logutil.Error(ctx, "Prayer scheduler error", "jid", jidStr, "error", err)
+					logutil.Error(tickCtx, "Prayer scheduler error", "jid", jidStr, "error", err)
 					continue
 				}
 				if nextPrayer == nil {
@@ -129,7 +134,7 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 				wait = maxSleep
 			}
 
-			logutil.Info(ctx, "Prayer scheduler: sleeping until next due prayer",
+			logutil.Debug(tickCtx, "Prayer scheduler: sleeping until next due prayer",
 				"at", earliest.Format(time.RFC3339),
 				"subscribers", len(upcoming),
 			)
@@ -139,6 +144,7 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 			}
 
 			now := time.Now()
+			sentCount := 0
 			for _, d := range upcoming {
 				if d.prayer.At.After(now) {
 					continue // not due yet — will be picked up on a later pass
@@ -149,13 +155,17 @@ func StartScheduler(ctx context.Context, client *whatsmeow.Client, service *Serv
 
 				jid, err := types.ParseJID(d.jidStr)
 				if err != nil {
-					logutil.Error(ctx, "Invalid prayer subscriber JID", "jid", d.jidStr, "error", err)
+					logutil.Warn(tickCtx, "Invalid prayer subscriber JID", "jid", d.jidStr, "error", err)
 					continue
 				}
 
 				message := buildPrayerMessage(d.prayer, "")
-				helper.SendTextMessage(ctx, client, jid, message, nil)
+				helper.SendTextMessage(tickCtx, client, jid, message, nil)
 				lastSent[d.jidStr] = d.prayer.At
+				sentCount++
+			}
+			if sentCount > 0 {
+				logutil.Info(tickCtx, "Prayer notifications dispatched", "count", sentCount)
 			}
 		}
 	}()
