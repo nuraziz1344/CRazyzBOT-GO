@@ -241,18 +241,6 @@ func (s *Service) downloadInstagram(ctx context.Context, rawURL string) ([]*serv
 	return s.resultsFromMedia(ctx, "instagram", media, "Instagram media")
 }
 
-func (s *Service) downloadFacebook(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
-	body, err := s.postSnapSave(ctx, "https://snapsave.app/action.php?lang=en", "https://snapsave.app", "https://snapsave.app/id/facebook-reels-download", rawURL)
-	if err != nil {
-		return nil, fmt.Errorf("Facebook scraper failed: %w", err)
-	}
-	media := parseFacebookMedia(body)
-	if len(media) == 0 {
-		return nil, errors.New("no Facebook media found")
-	}
-	return s.resultsFromMedia(ctx, "facebook", media, "Facebook video")
-}
-
 func (s *Service) downloadTwitter(ctx context.Context, rawURL string) ([]*services.DownloadResult, error) {
 	base := "https://twitterdownloader.snapsave.app"
 	body, _, err := s.doRequest(ctx, http.MethodGet, base, nil, map[string]string{})
@@ -724,72 +712,6 @@ func parseInstagramSingleItem(content string) []mediaItem {
 		}
 		if strings.Contains(strings.ToLower(link.Text), "photo") || looksLikeImageURL(href) {
 			return []mediaItem{{Type: "image", URL: href}}
-		}
-		return []mediaItem{{Type: "video", URL: href}}
-	}
-	return nil
-}
-
-func parseFacebookMedia(content string) []mediaItem {
-	if items := parseFacebookDownloadItems(content); len(items) > 0 {
-		return items
-	}
-	if items := parseFacebookTable(content); len(items) > 0 {
-		return items
-	}
-	if items := parseFacebookCards(content); len(items) > 0 {
-		return items
-	}
-	return parseFacebookSingleItem(content)
-}
-
-func parseFacebookDownloadItems(content string) []mediaItem {
-	itemRe := regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*download-items[^"']*["'][^>]*>(.*?)</div>\s*</div>`)
-	for _, match := range itemRe.FindAllStringSubmatch(content, -1) {
-		href := normalizeSnapSaveURL(firstHref(match[1]))
-		if href != "" {
-			return []mediaItem{{Type: "video", URL: href}}
-		}
-	}
-	return nil
-}
-
-func parseFacebookTable(content string) []mediaItem {
-	if !strings.Contains(content, "table") {
-		return nil
-	}
-	items := []mediaItem{}
-	for _, progressURL := range allProgressAPI(content) {
-		items = append(items, mediaItem{Type: "video", URL: normalizeSnapSaveURL(progressURL)})
-	}
-	for _, link := range extractLinks(content) {
-		href := normalizeSnapSaveURL(link.Href)
-		if href != "" && isLikelyMediaDownload(href, link.Text, link.Attrs) {
-			items = append(items, mediaItem{Type: "video", URL: href})
-		}
-	}
-	return dedupeMedia(items)
-}
-
-func parseFacebookCards(content string) []mediaItem {
-	cardRe := regexp.MustCompile(`(?is)<div[^>]+class=["'][^"']*card[^"']*["'][^>]*>(.*?)</div>\s*</div>`)
-	for _, match := range cardRe.FindAllStringSubmatch(content, -1) {
-		href := normalizeSnapSaveURL(firstHref(match[1]))
-		if href != "" {
-			return []mediaItem{{Type: "video", URL: href}}
-		}
-	}
-	return nil
-}
-
-func parseFacebookSingleItem(content string) []mediaItem {
-	if progressURL := firstProgressAPI(content); progressURL != "" {
-		return []mediaItem{{Type: "video", URL: normalizeSnapSaveURL(progressURL)}}
-	}
-	for _, link := range extractLinks(content) {
-		href := normalizeSnapSaveURL(link.Href)
-		if href == "" || strings.HasPrefix(href, "#") || !isLikelyMediaDownload(href, link.Text, link.Attrs) {
-			continue
 		}
 		return []mediaItem{{Type: "video", URL: href}}
 	}
