@@ -92,7 +92,6 @@ func main() {
 	registry.Register("ping", commands.HandlePing)
 	registry.Register("help", commands.HandleHelp, "h")
 	registry.Register("sticker", commands.HandleSticker, "s", "stiker")
-	registry.Register("sticker2", commands.HandleSticker2, "s2")
 	registry.Register("soundsticker", commands.HandleSoundSticker, "ss", "soundstiker")
 	registry.Register("toimg", commands.HandleToImg)
 	registry.Register("tagall", commands.HandleTagAll, "all", "everyone")

@@ -6,10 +6,13 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 
 	"crazyzbot-go/internal/dto"
@@ -20,10 +23,194 @@ import (
 	"go.mau.fi/whatsmeow"
 )
 
-const maxStickerSize = 1024 * 1024 // 1MB
+const (
+	defaultMaxStickerSizeBytes      = 1048576 // 1MB
+	defaultStickerDurationThreshold = 15.0
+	defaultStickerMaxDuration       = 30.0
+)
 
-func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
-	logutil.Debug(ctx, "Sticker command", "pack", packName, "from", msg.From.String())
+type stickerConfig struct {
+	MaxSizeBytes      int
+	DurationThreshold float64
+	MaxDuration       float64
+}
+
+type stickerTooLargeError struct {
+	Size  int
+	Limit int
+}
+
+func (e *stickerTooLargeError) Error() string {
+	return fmt.Sprintf("sticker size %d exceeds limit %d", e.Size, e.Limit)
+}
+
+func loadStickerConfig() stickerConfig {
+	cfg := stickerConfig{
+		MaxSizeBytes:      parsePositiveIntEnv("STICKER_MAX_SIZE_BYTES", defaultMaxStickerSizeBytes),
+		DurationThreshold: parsePositiveFloatEnv("STICKER_DURATION_THRESHOLD", defaultStickerDurationThreshold),
+		MaxDuration:       parsePositiveFloatEnv("STICKER_MAX_DURATION", defaultStickerMaxDuration),
+	}
+	if cfg.MaxDuration < cfg.DurationThreshold {
+		cfg.MaxDuration = cfg.DurationThreshold
+	}
+	return cfg
+}
+
+func resolveMaxStickerSize() int {
+	return loadStickerConfig().MaxSizeBytes
+}
+
+func parsePositiveIntEnv(key string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func parsePositiveFloatEnv(key string, fallback float64) float64 {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	v, err := strconv.ParseFloat(raw, 64)
+	if err != nil || v <= 0 || math.IsNaN(v) || math.IsInf(v, 0) {
+		return fallback
+	}
+	return v
+}
+
+func parseStickerArgs(args string) (forceFull bool, packName string) {
+	tokens := strings.Fields(args)
+	if len(tokens) == 0 {
+		return false, ""
+	}
+	kept := make([]string, 0, len(tokens))
+	for _, tok := range tokens {
+		if tok == "-f" {
+			forceFull = true
+			continue
+		}
+		kept = append(kept, tok)
+	}
+	return forceFull, strings.Join(kept, " ")
+}
+
+type animatedDurationDecision struct {
+	TrimDuration       float64
+	EffectiveDuration  float64
+	TrimmedByThreshold bool
+	CappedAtMax        bool
+}
+
+func resolveAnimatedDuration(probedDuration float64, probeErr error, forceFull bool, cfg stickerConfig) animatedDurationDecision {
+	if !forceFull {
+		if probeErr == nil && probedDuration > 0 {
+			if probedDuration > cfg.DurationThreshold {
+				return animatedDurationDecision{
+					TrimDuration:       cfg.DurationThreshold,
+					EffectiveDuration:  cfg.DurationThreshold,
+					TrimmedByThreshold: true,
+				}
+			}
+			return animatedDurationDecision{
+				TrimDuration:      0,
+				EffectiveDuration: probedDuration,
+			}
+		}
+		return animatedDurationDecision{
+			TrimDuration:      cfg.DurationThreshold,
+			EffectiveDuration: cfg.DurationThreshold,
+		}
+	}
+
+	if probeErr == nil && probedDuration > 0 {
+		if probedDuration > cfg.MaxDuration {
+			return animatedDurationDecision{
+				TrimDuration:      cfg.MaxDuration,
+				EffectiveDuration: cfg.MaxDuration,
+				CappedAtMax:       true,
+			}
+		}
+		return animatedDurationDecision{
+			TrimDuration:      0,
+			EffectiveDuration: probedDuration,
+		}
+	}
+	return animatedDurationDecision{
+		TrimDuration:      cfg.MaxDuration,
+		EffectiveDuration: cfg.MaxDuration,
+	}
+}
+
+func buildStickerEncodePasses(isAnimated bool, trimDuration, effectiveDuration float64, maxSizeBytes int) []helper.StickerEncodeOptions {
+	if !isAnimated {
+		return []helper.StickerEncodeOptions{
+			{IsAnimated: false, Quality: 75},
+			{IsAnimated: false, Quality: 50},
+			{IsAnimated: false, Quality: 30},
+			{IsAnimated: false, Quality: 15},
+		}
+	}
+
+	return []helper.StickerEncodeOptions{
+		{
+			IsAnimated:  true,
+			FPS:         15,
+			Quality:     65,
+			MaxDuration: trimDuration,
+		},
+		{
+			IsAnimated:  true,
+			FPS:         12,
+			Quality:     60,
+			MaxDuration: trimDuration,
+			Bitrate:     helper.CalculateTargetBitrate(int(float64(maxSizeBytes)*0.75), effectiveDuration),
+		},
+		{
+			IsAnimated:  true,
+			FPS:         10,
+			Quality:     50,
+			MaxDuration: trimDuration,
+			Bitrate:     helper.CalculateTargetBitrate(int(float64(maxSizeBytes)*0.55), effectiveDuration),
+		},
+		{
+			IsAnimated:  true,
+			FPS:         8,
+			Quality:     35,
+			MaxDuration: trimDuration,
+			Bitrate:     helper.CalculateTargetBitrate(int(float64(maxSizeBytes)*0.40), effectiveDuration),
+		},
+	}
+}
+
+func encodeStickerWithAutoFit(
+	maxSizeBytes int,
+	passes []helper.StickerEncodeOptions,
+	encodeFn func(helper.StickerEncodeOptions) ([]byte, error),
+) ([]byte, error) {
+	var lastSize int
+	for _, opts := range passes {
+		data, err := encodeFn(opts)
+		if err != nil {
+			return nil, err
+		}
+		lastSize = len(data)
+		if lastSize <= maxSizeBytes {
+			return data, nil
+		}
+	}
+	return nil, &stickerTooLargeError{Size: lastSize, Limit: maxSizeBytes}
+}
+
+func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
+	forceFull, packName := parseStickerArgs(args)
+	logutil.Debug(ctx, "Sticker command", "pack", packName, "forceFull", forceFull, "from", msg.From.String())
+
 	media, mediaType, ok := resolveStickerMedia(msg)
 	if !ok {
 		logutil.Debug(ctx, "No media found for sticker generation", "from", msg.From.String())
@@ -45,64 +232,45 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 	}
 	defer os.Remove(inputPath)
 
-	res, err = runStickerFFmpeg(ctx, inputPath, isAnimated, packName, false)
+	cfg := loadStickerConfig()
+	var decision animatedDurationDecision
+	if isAnimated {
+		probed, probeErr := helper.GetVideoDuration(inputPath)
+		decision = resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
+	}
+
+	passes := buildStickerEncodePasses(isAnimated, decision.TrimDuration, decision.EffectiveDuration, cfg.MaxSizeBytes)
+	res, err = encodeStickerWithAutoFit(cfg.MaxSizeBytes, passes, func(opts helper.StickerEncodeOptions) ([]byte, error) {
+		return runStickerFFmpeg(ctx, inputPath, packName, opts)
+	})
 	if err != nil {
+		var tooLarge *stickerTooLargeError
+		if errors.As(err, &tooLarge) {
+			sizeMB := float64(tooLarge.Size) / (1024 * 1024)
+			limitMB := float64(tooLarge.Limit) / (1024 * 1024)
+			errMsg := fmt.Sprintf("Sticker too large (%.2f MB) even after maximum compression (limit: %.2f MB). Try a shorter or smaller file.", sizeMB, limitMB)
+			helper.SendTextMessage(ctx, c, msg.From, errMsg, buildQuotedMessage(msg))
+			return
+		}
 		logutil.Error(ctx, "Error generating sticker", "error", err)
 		return
 	}
 
-	// Check if sticker is too large and suggest sticker2 command
-	if len(res) > maxStickerSize {
-		sizeMB := float64(len(res)) / (1024 * 1024)
-		helpMsg := fmt.Sprintf("Sticker too large (%.2f MB). Try using /sticker2 for better compression.", sizeMB)
-		helper.SendTextMessage(ctx, c, msg.From, helpMsg, &dto.Quoted{
-			QuotedMessage: msg.QuotedMessage,
-			StanzaID:      &msg.StanzaID,
-			Participant:   &msg.Participant,
-		})
-		return
-	}
-
 	err = helper.SendStickerMessage(ctx, c, msg.From, &res, isAnimated, buildQuotedMessage(msg))
 	if err != nil {
 		logutil.Error(ctx, "Error sending sticker message", "error", err)
 		return
 	}
-}
 
-func HandleSticker2(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
-	logutil.Debug(ctx, "Sticker2 command", "pack", packName, "from", msg.From.String())
-	media, mediaType, ok := resolveStickerMedia(msg)
-	if !ok {
-		logutil.Debug(ctx, "No media found for sticker generation", "from", msg.From.String())
-		return
-	}
-
-	helper.SendProcessingMessage(ctx, c, msg)
-	res, err := c.Download(ctx, *media)
-	if err != nil {
-		logutil.Error(ctx, "Error downloading media", "error", err)
-		return
-	}
-
-	ext, isAnimated := detectStickerInput(mediaType, res)
-	inputPath, err := writeStickerInput(res, ext)
-	if err != nil {
-		logutil.Error(ctx, "Error preparing sticker input", "error", err)
-		return
-	}
-	defer os.Remove(inputPath)
-
-	res, err = runStickerFFmpeg(ctx, inputPath, isAnimated, packName, true)
-	if err != nil {
-		logutil.Error(ctx, "Error generating sticker with bitrate", "error", err)
-		return
-	}
-
-	err = helper.SendStickerMessage(ctx, c, msg.From, &res, isAnimated, buildQuotedMessage(msg))
-	if err != nil {
-		logutil.Error(ctx, "Error sending sticker message", "error", err)
-		return
+	if decision.TrimmedByThreshold {
+		thresholdStr := strconv.FormatFloat(cfg.DurationThreshold, 'f', -1, 64)
+		maxStr := strconv.FormatFloat(cfg.MaxDuration, 'f', -1, 64)
+		note := fmt.Sprintf("Sticker trimmed to %ss. Use /sticker -f to keep up to %ss.", thresholdStr, maxStr)
+		helper.SendTextMessage(ctx, c, msg.From, note, buildQuotedMessage(msg))
+	} else if decision.CappedAtMax {
+		maxStr := strconv.FormatFloat(cfg.MaxDuration, 'f', -1, 64)
+		note := fmt.Sprintf("Sticker capped at maximum duration of %ss.", maxStr)
+		helper.SendTextMessage(ctx, c, msg.From, note, buildQuotedMessage(msg))
 	}
 }
 
@@ -160,7 +328,7 @@ func buildQuotedMessage(msg *dto.ParsedMsg) *dto.Quoted {
 	}
 }
 
-func runStickerFFmpeg(ctx context.Context, inputPath string, isAnimated bool, packName string, useBitrate bool) ([]byte, error) {
+func runStickerFFmpeg(ctx context.Context, inputPath, packName string, opts helper.StickerEncodeOptions) ([]byte, error) {
 	tempOutput := helper.Temp(".webp")
 	defer os.Remove(tempOutput)
 
@@ -169,20 +337,7 @@ func runStickerFFmpeg(ctx context.Context, inputPath string, isAnimated bool, pa
 		return nil, err
 	}
 
-	command := helper.GenerateFfmpegArgs(inputPath, tempOutput, isAnimated)
-	if useBitrate {
-		duration := 10.0
-		if isAnimated {
-			if d, err := helper.GetVideoDuration(inputPath); err == nil && d > 0 {
-				duration = d
-				if duration > 10 {
-					duration = 10
-				}
-			}
-		}
-		command = helper.GenerateFfmpegArgsWithBitrate(inputPath, tempOutput, isAnimated, duration)
-	}
-
+	command := helper.GenerateStickerFfmpegArgs(inputPath, tempOutput, opts)
 	if err := exec.Command(ffmpeg, command...).Run(); err != nil {
 		return nil, err
 	}

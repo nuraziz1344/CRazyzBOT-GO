@@ -152,9 +152,11 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 		return
 	}
 
-	if len(webp) > maxStickerSize {
+	maxSize := resolveMaxStickerSize()
+	if len(webp) > maxSize {
 		sizeMB := float64(len(webp)) / (1024 * 1024)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Sound sticker too large (%.2f MB). Compression like /sticker2 is not available for sound stickers; try a shorter or smaller video.", sizeMB), buildQuotedMessage(msg))
+		limitMB := float64(maxSize) / (1024 * 1024)
+		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Sound sticker too large (%.2f MB, limit %.2f MB). Auto-fit compression is not available for sound stickers; try a shorter or smaller video.", sizeMB, limitMB), buildQuotedMessage(msg))
 		return
 	}
 
