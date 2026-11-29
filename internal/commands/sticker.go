@@ -246,10 +246,7 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 	if err != nil {
 		var tooLarge *stickerTooLargeError
 		if errors.As(err, &tooLarge) {
-			sizeMB := float64(tooLarge.Size) / (1024 * 1024)
-			limitMB := float64(tooLarge.Limit) / (1024 * 1024)
-			errMsg := fmt.Sprintf("Sticker too large (%.2f MB) even after maximum compression (limit: %.2f MB). Try a shorter or smaller file.", sizeMB, limitMB)
-			helper.SendTextMessage(ctx, c, msg.From, errMsg, buildQuotedMessage(msg))
+			sendStickerTooLargeError(ctx, c, msg, tooLarge)
 			return
 		}
 		logutil.Error(ctx, "Error generating sticker", "error", err)
@@ -262,10 +259,21 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 		return
 	}
 
+	sendStickerDurationNotice(ctx, c, msg, "/sticker", decision, cfg)
+}
+
+func sendStickerTooLargeError(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, tooLarge *stickerTooLargeError) {
+	sizeMB := float64(tooLarge.Size) / (1024 * 1024)
+	limitMB := float64(tooLarge.Limit) / (1024 * 1024)
+	errMsg := fmt.Sprintf("Sticker too large (%.2f MB) even after maximum compression (limit: %.2f MB). Try a shorter or smaller file.", sizeMB, limitMB)
+	helper.SendTextMessage(ctx, c, msg.From, errMsg, buildQuotedMessage(msg))
+}
+
+func sendStickerDurationNotice(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, cmdName string, decision animatedDurationDecision, cfg stickerConfig) {
 	if decision.TrimmedByThreshold {
 		thresholdStr := strconv.FormatFloat(cfg.DurationThreshold, 'f', -1, 64)
 		maxStr := strconv.FormatFloat(cfg.MaxDuration, 'f', -1, 64)
-		note := fmt.Sprintf("Sticker trimmed to %ss. Use /sticker -f to keep up to %ss.", thresholdStr, maxStr)
+		note := fmt.Sprintf("Sticker trimmed to %ss. Use %s -f to keep up to %ss.", thresholdStr, cmdName, maxStr)
 		helper.SendTextMessage(ctx, c, msg.From, note, buildQuotedMessage(msg))
 	} else if decision.CappedAtMax {
 		maxStr := strconv.FormatFloat(cfg.MaxDuration, 'f', -1, 64)
@@ -338,7 +346,7 @@ func runStickerFFmpeg(ctx context.Context, inputPath, packName string, opts help
 	}
 
 	command := helper.GenerateStickerFfmpegArgs(inputPath, tempOutput, opts)
-	if err := exec.Command(ffmpeg, command...).Run(); err != nil {
+	if err := exec.CommandContext(ctx, ffmpeg, command...).Run(); err != nil {
 		return nil, err
 	}
 

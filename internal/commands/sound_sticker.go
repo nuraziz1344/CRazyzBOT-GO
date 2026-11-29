@@ -49,19 +49,30 @@ const buildSoundStickerMediaTimeout = 60 * time.Second
 const maxSoundStickerInputSize = 50 * 1024 * 1024 // 50MB
 
 // buildSoundStickerFromVideo converts a local video file into the WebP and Ogg
-// parts of a sound sticker, stamping the pack metadata onto the WebP.
-func buildSoundStickerFromVideo(ctx context.Context, inputPath, packName string) ([]byte, []byte, float64, error) {
+// parts of a sound sticker, syncing trim duration and auto-fitting the WebP
+// under STICKER_MAX_SIZE_BYTES.
+func buildSoundStickerFromVideo(ctx context.Context, inputPath, packName string, forceFull bool) ([]byte, []byte, float64, animatedDurationDecision, stickerConfig, error) {
 	ctx, cancel := context.WithTimeout(ctx, buildSoundStickerMediaTimeout)
 	defer cancel()
-	webp, ogg, seconds, err := helper.BuildSoundStickerMedia(ctx, inputPath)
+
+	cfg := loadStickerConfig()
+	probed, probeErr := helper.GetVideoDuration(inputPath)
+	decision := resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
+
+	ogg, seconds, err := helper.ExtractSoundStickerAudio(ctx, inputPath, decision.TrimDuration)
 	if err != nil {
-		return nil, nil, 0, err
+		return nil, nil, 0, decision, cfg, err
 	}
-	webp, err = addStickerMetadata(webp, resolveStickerPackName(packName), resolveStickerAuthor())
+
+	passes := buildStickerEncodePasses(true, decision.TrimDuration, decision.EffectiveDuration, cfg.MaxSizeBytes)
+	webp, err := encodeStickerWithAutoFit(cfg.MaxSizeBytes, passes, func(opts helper.StickerEncodeOptions) ([]byte, error) {
+		return runStickerFFmpeg(ctx, inputPath, packName, opts)
+	})
 	if err != nil {
-		logutil.Warn(ctx, "Failed to add sticker metadata", "error", err)
+		return nil, nil, 0, decision, cfg, err
 	}
-	return webp, ogg, seconds, nil
+
+	return webp, ogg, seconds, decision, cfg, nil
 }
 
 // resolveSoundStickerMedia finds a video source in the command message itself
@@ -87,8 +98,9 @@ func resolveSoundStickerMedia(msg *dto.ParsedMsg) (*whatsmeow.DownloadableMessag
 	return nil, "", "", false
 }
 
-func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, packName string, store storage.Store) {
-	logutil.Debug(ctx, "Soundsticker command", "pack", resolveStickerPackName(packName), "from", msg.From.String())
+func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
+	forceFull, packName := parseStickerArgs(args)
+	logutil.Debug(ctx, "Soundsticker command", "pack", resolveStickerPackName(packName), "forceFull", forceFull, "from", msg.From.String())
 
 	media, mediaType, filename, ok := resolveSoundStickerMedia(msg)
 	if !ok {
@@ -142,25 +154,25 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 		return
 	}
 
-	webp, ogg, seconds, err := buildSoundStickerFromVideo(ctx, inputPath, packName)
+	webp, ogg, seconds, decision, cfg, err := buildSoundStickerFromVideo(ctx, inputPath, packName, forceFull)
 	if err != nil {
 		if errors.Is(err, helper.ErrNoAudio) {
 			helper.SendTextMessage(ctx, c, msg.From, "This video has no audio, so there is nothing to put in a sound sticker.", buildQuotedMessage(msg))
+			return
+		}
+		var tooLarge *stickerTooLargeError
+		if errors.As(err, &tooLarge) {
+			sendStickerTooLargeError(ctx, c, msg, tooLarge)
 			return
 		}
 		logutil.Error(ctx, "Error building sound sticker", "error", err)
 		return
 	}
 
-	maxSize := resolveMaxStickerSize()
-	if len(webp) > maxSize {
-		sizeMB := float64(len(webp)) / (1024 * 1024)
-		limitMB := float64(maxSize) / (1024 * 1024)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Sound sticker too large (%.2f MB, limit %.2f MB). Auto-fit compression is not available for sound stickers; try a shorter or smaller video.", sizeMB, limitMB), buildQuotedMessage(msg))
+	if err := helper.SendSoundStickerMessage(ctx, c, msg.From, webp, ogg, seconds, true, buildQuotedMessage(msg)); err != nil {
+		logutil.Error(ctx, "Error sending sound sticker", "error", err)
 		return
 	}
 
-	if err := helper.SendSoundStickerMessage(ctx, c, msg.From, webp, ogg, seconds, true, buildQuotedMessage(msg)); err != nil {
-		logutil.Error(ctx, "Error sending sound sticker", "error", err)
-	}
+	sendStickerDurationNotice(ctx, c, msg, "/soundsticker", decision, cfg)
 }
