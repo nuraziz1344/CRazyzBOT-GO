@@ -13,6 +13,11 @@ services:
       interval: 5s
       timeout: 5s
       retries: 5
+    deploy:
+      resources:
+        limits:
+          cpus: '0.5'
+          memory: 256M
 
   crazyzbot:
     image: ghcr.io/nuraziz1344/crazyzbot-go:latest
@@ -33,7 +38,7 @@ services:
     deploy:
       resources:
         limits:
-          cpus: '0.50'
+          cpus: '1.0'
           memory: 512M
 
 volumes:
