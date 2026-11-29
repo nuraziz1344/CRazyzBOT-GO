@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
@@ -42,8 +41,6 @@ func isVideoDocument(filename, mimetype, sniffed string) bool {
 
 // buildSoundStickerMediaTimeout bounds the ffmpeg/ffprobe work so a corrupt
 // or oversized video cannot hang the command.
-const buildSoundStickerMediaTimeout = 60 * time.Second
-
 // maxSoundStickerInputSize is the largest video accepted as sound sticker
 // input, checked before the media is downloaded into memory.
 const maxSoundStickerInputSize = 50 * 1024 * 1024 // 50MB
@@ -52,10 +49,10 @@ const maxSoundStickerInputSize = 50 * 1024 * 1024 // 50MB
 // parts of a sound sticker, syncing trim duration and auto-fitting the WebP
 // under STICKER_MAX_SIZE_BYTES.
 func buildSoundStickerFromVideo(ctx context.Context, inputPath, packName string, forceFull bool) ([]byte, []byte, float64, animatedDurationDecision, stickerConfig, error) {
-	ctx, cancel := context.WithTimeout(ctx, buildSoundStickerMediaTimeout)
+	cfg := loadStickerConfig()
+	ctx, cancel := context.WithTimeout(ctx, cfg.EncodeTimeout)
 	defer cancel()
 
-	cfg := loadStickerConfig()
 	probed, probeErr := helper.GetVideoDuration(inputPath)
 	decision := resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
 
@@ -158,6 +155,11 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 	if err != nil {
 		if errors.Is(err, helper.ErrNoAudio) {
 			helper.SendTextMessage(ctx, c, msg.From, "This video has no audio, so there is nothing to put in a sound sticker.", buildQuotedMessage(msg))
+			return
+		}
+		if errors.Is(err, context.DeadlineExceeded) {
+			logutil.Error(ctx, "Sound sticker encoding timed out", "timeout", cfg.EncodeTimeout.String(), "error", err)
+			helper.SendTextMessage(ctx, c, msg.From, "Sound sticker conversion timed out. Try a shorter or smaller video.", buildQuotedMessage(msg))
 			return
 		}
 		var tooLarge *stickerTooLargeError

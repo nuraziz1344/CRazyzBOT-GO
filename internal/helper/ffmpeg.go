@@ -68,9 +68,14 @@ func GenerateStickerFfmpegArgs(input, output string, opts StickerEncodeOptions) 
 
 	args := []string{
 		"-y", "-i", input,
+	}
+	if opts.MaxDuration > 0 {
+		args = append(args, "-t", strconv.FormatFloat(opts.MaxDuration, 'f', -1, 64))
+	}
+	args = append(args,
 		"-c:v", "libwebp_anim",
 		"-preset", "drawing",
-	}
+	)
 	if opts.Bitrate > 0 {
 		args = append(args, "-b:v", strconv.Itoa(opts.Bitrate))
 	}

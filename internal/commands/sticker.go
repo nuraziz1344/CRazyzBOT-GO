@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"time"
 
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
@@ -27,12 +28,14 @@ const (
 	defaultMaxStickerSizeBytes      = 1048576 // 1MB
 	defaultStickerDurationThreshold = 15.0
 	defaultStickerMaxDuration       = 30.0
+	defaultStickerEncodeTimeout     = 3 * time.Minute
 )
 
 type stickerConfig struct {
 	MaxSizeBytes      int
 	DurationThreshold float64
 	MaxDuration       float64
+	EncodeTimeout     time.Duration
 }
 
 type stickerTooLargeError struct {
@@ -49,6 +52,7 @@ func loadStickerConfig() stickerConfig {
 		MaxSizeBytes:      parsePositiveIntEnv("STICKER_MAX_SIZE_BYTES", defaultMaxStickerSizeBytes),
 		DurationThreshold: parsePositiveFloatEnv("STICKER_DURATION_THRESHOLD", defaultStickerDurationThreshold),
 		MaxDuration:       parsePositiveFloatEnv("STICKER_MAX_DURATION", defaultStickerMaxDuration),
+		EncodeTimeout:     parsePositiveDurationEnv("STICKER_ENCODE_TIMEOUT", defaultStickerEncodeTimeout),
 	}
 	if cfg.MaxDuration < cfg.DurationThreshold {
 		cfg.MaxDuration = cfg.DurationThreshold
@@ -82,6 +86,20 @@ func parsePositiveFloatEnv(key string, fallback float64) float64 {
 		return fallback
 	}
 	return v
+}
+
+func parsePositiveDurationEnv(key string, fallback time.Duration) time.Duration {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return fallback
+	}
+	if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+		return d
+	}
+	if secs, err := strconv.ParseFloat(raw, 64); err == nil && secs > 0 && !math.IsNaN(secs) && !math.IsInf(secs, 0) {
+		return time.Duration(secs * float64(time.Second))
+	}
+	return fallback
 }
 
 func parseStickerArgs(args string) (forceFull bool, packName string) {
@@ -154,6 +172,25 @@ func buildStickerEncodePasses(isAnimated bool, trimDuration, effectiveDuration f
 			{IsAnimated: false, Quality: 50},
 			{IsAnimated: false, Quality: 30},
 			{IsAnimated: false, Quality: 15},
+		}
+	}
+
+	if effectiveDuration > 15 {
+		return []helper.StickerEncodeOptions{
+			{
+				IsAnimated:  true,
+				FPS:         10,
+				Quality:     50,
+				MaxDuration: trimDuration,
+				Bitrate:     helper.CalculateTargetBitrate(int(float64(maxSizeBytes)*0.55), effectiveDuration),
+			},
+			{
+				IsAnimated:  true,
+				FPS:         8,
+				Quality:     35,
+				MaxDuration: trimDuration,
+				Bitrate:     helper.CalculateTargetBitrate(int(float64(maxSizeBytes)*0.40), effectiveDuration),
+			},
 		}
 	}
 
@@ -239,11 +276,19 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 		decision = resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
 	}
 
+	encodeCtx, cancel := context.WithTimeout(ctx, cfg.EncodeTimeout)
+	defer cancel()
+
 	passes := buildStickerEncodePasses(isAnimated, decision.TrimDuration, decision.EffectiveDuration, cfg.MaxSizeBytes)
 	res, err = encodeStickerWithAutoFit(cfg.MaxSizeBytes, passes, func(opts helper.StickerEncodeOptions) ([]byte, error) {
-		return runStickerFFmpeg(ctx, inputPath, packName, opts)
+		return runStickerFFmpeg(encodeCtx, inputPath, packName, opts)
 	})
 	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			logutil.Error(ctx, "Sticker encoding timed out", "timeout", cfg.EncodeTimeout.String(), "error", err)
+			helper.SendTextMessage(ctx, c, msg.From, "Sticker conversion timed out. Try a shorter or smaller video.", buildQuotedMessage(msg))
+			return
+		}
 		var tooLarge *stickerTooLargeError
 		if errors.As(err, &tooLarge) {
 			sendStickerTooLargeError(ctx, c, msg, tooLarge)
@@ -347,6 +392,9 @@ func runStickerFFmpeg(ctx context.Context, inputPath, packName string, opts help
 
 	command := helper.GenerateStickerFfmpegArgs(inputPath, tempOutput, opts)
 	if err := exec.CommandContext(ctx, ffmpeg, command...).Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("ffmpeg encode: %w (%v)", ctx.Err(), err)
+		}
 		return nil, err
 	}
 
