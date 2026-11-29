@@ -7,7 +7,7 @@ Usage: ./manage.sh logs [OPTIONS]
        ./manage.sh restart
 
 Log options:
-  -l, --level LEVEL      Show LEVEL and lower (debug < info < warn < error).
+  -l, --level LEVEL      Show LEVEL and higher (debug < info < warn < error).
   -f, --follow, --watch  Follow new log lines.
   -n, --tail N           Read the last N Docker log lines before filtering.
       --id LOG_ID        Match the exact logID at all levels unless --level is set.
@@ -38,10 +38,10 @@ show_logs() {
 			-l|--level)
 				[[ $# -ge 2 ]] || usage_error
 				case "${2^^}" in
-					DEBUG) levels='["DEBUG"]' ;;
-					INFO) levels='["DEBUG","INFO"]' ;;
-					WARN|WARNING) levels='["DEBUG","INFO","WARN"]' ;;
-					ERROR) levels='["DEBUG","INFO","WARN","ERROR"]' ;;
+					DEBUG) levels='["DEBUG","INFO","WARN","ERROR"]' ;;
+					INFO) levels='["INFO","WARN","ERROR"]' ;;
+					WARN|WARNING) levels='["WARN","ERROR"]' ;;
+					ERROR) levels='["ERROR"]' ;;
 					*) usage_error ;;
 				esac
 				shift
