@@ -16,10 +16,24 @@ func GetSenderNumber(sender string) string {
 	}
 }
 
+func ParseStickerMedia(message *waE2E.Message) (*waE2E.StickerMessage, dto.MediaType) {
+	sticker := message.GetStickerMessage()
+	if sticker == nil {
+		sticker = message.GetAudioStickerMessage().GetMessage().GetStickerMessage()
+		if sticker == nil {
+			return nil, ""
+		}
+	}
+	if sticker.GetIsAnimated() {
+		return sticker, dto.MediaAnimatedSticker
+	}
+	return sticker, dto.MediaSticker
+}
+
 func ParseQuotedMessage(message *waE2E.Message) dto.ParsedMsg {
 	var body string
 	var media whatsmeow.DownloadableMessage
-	var mediaType string
+	var mediaType dto.MediaType
 	var mediaFilename string
 
 	if message.ViewOnceMessage != nil {
@@ -51,18 +65,14 @@ func ParseQuotedMessage(message *waE2E.Message) dto.ParsedMsg {
 		if message.DocumentMessage.GetTitle() != message.DocumentMessage.GetCaption() {
 			body = message.DocumentMessage.GetCaption()
 		}
-	} else if message.StickerMessage != nil {
-		mediaType = "sticker"
-		if message.StickerMessage.IsAnimated != nil && *message.StickerMessage.IsAnimated {
-			mediaType = "animated_sticker"
-		}
-		media = whatsmeow.DownloadableMessage(message.StickerMessage)
+	} else if sticker, kind := ParseStickerMedia(message); sticker != nil {
+		media, mediaType = sticker, kind
 	}
 
 	return dto.ParsedMsg{
 		Body:          body,
 		Media:         &media,
-		MediaType:     dto.MediaType(mediaType),
+		MediaType:     mediaType,
 		MediaFilename: mediaFilename,
 	}
 }

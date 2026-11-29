@@ -14,22 +14,21 @@ import (
 	"crazyzbot-go/internal/storage"
 
 	"go.mau.fi/whatsmeow"
+	"go.mau.fi/whatsmeow/proto/waE2E"
 )
 
 const toImgTimeout = 60 * time.Second
 
-func getSticker(msg *dto.ParsedMsg) (media *whatsmeow.DownloadableMessage) {
-	if msg.MediaType == dto.MediaSticker || msg.MediaType == dto.MediaAnimatedSticker {
-		return msg.Media
+func getSticker(msg *dto.ParsedMsg) *waE2E.StickerMessage {
+	if msg.MediaType != dto.MediaSticker && msg.MediaType != dto.MediaAnimatedSticker && msg.QuotedMessage != nil {
+		quoted := helper.ParseQuotedMessage(msg.QuotedMessage)
+		msg = &quoted
 	}
-
-	if msg.QuotedMessage != nil {
-		quotedMsg := helper.ParseQuotedMessage(msg.QuotedMessage)
-		if quotedMsg.MediaType == dto.MediaSticker || quotedMsg.MediaType == dto.MediaAnimatedSticker {
-			return quotedMsg.Media
-		}
+	if msg.Media == nil || (msg.MediaType != dto.MediaSticker && msg.MediaType != dto.MediaAnimatedSticker) {
+		return nil
 	}
-	return nil
+	sticker, _ := (*msg.Media).(*waE2E.StickerMessage)
+	return sticker
 }
 
 func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
@@ -45,22 +44,35 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 	}
 
 	helper.SendProcessingMessage(ctx, c, msg)
-	bytes, err := c.Download(ctx, *sticker)
+
+	convertCtx, cancel := context.WithTimeout(ctx, toImgTimeout)
+	defer cancel()
+
+	visual, err := c.Download(convertCtx, sticker)
 	if err != nil {
 		logutil.Error(ctx, "Failed to download sticker", "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
-	convertCtx, cancel := context.WithTimeout(ctx, toImgTimeout)
-	defer cancel()
-
+	sound := sticker.GetAudioMessage()
 	var out []byte
-	animated := isAnimated(convertCtx, bytes)
-	if animated {
-		out, err = toMp4(convertCtx, bytes)
+	var animated bool
+	if sound != nil {
+		audio, downloadErr := c.Download(convertCtx, sound)
+		if downloadErr != nil {
+			logutil.Error(ctx, "Failed to download sticker audio", "error", downloadErr)
+			helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
+			return
+		}
+		out, err = soundStickerToMP4(convertCtx, visual, audio)
 	} else {
-		out, err = toImg(convertCtx, bytes)
+		animated = isAnimated(convertCtx, visual)
+		if animated {
+			out, err = toMp4(convertCtx, visual)
+		} else {
+			out, err = toImg(convertCtx, visual)
+		}
 	}
 
 	if err != nil {
@@ -69,9 +81,12 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 		return
 	}
 
-	if animated {
+	switch {
+	case sound != nil:
+		err = helper.SendVideoMessage(ctx, c, msg.From, &out, "", msg.AsQuoted())
+	case animated:
 		err = helper.SendGifMessage(ctx, c, msg.From, &out, msg.AsQuoted())
-	} else {
+	default:
 		err = helper.SendImageMessage(ctx, c, msg.From, &out, msg.AsQuoted())
 	}
 

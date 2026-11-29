@@ -72,7 +72,7 @@ func parseMessage(ctx context.Context, client *whatsmeow.Client, msg *events.Mes
 	var quotedStanzaID *types.MessageID
 	var quotedParticipant *string
 	var media whatsmeow.DownloadableMessage
-	var mediaType string
+	var mediaType dto.MediaType
 	var mediaFilename string
 
 	if strings.Contains(msg.Info.Chat.String(), "@g.us") {
@@ -95,7 +95,7 @@ func parseMessage(ctx context.Context, client *whatsmeow.Client, msg *events.Mes
 		body = message.GetConversation()
 	case message.ExtendedTextMessage != nil:
 		body = message.ExtendedTextMessage.GetText()
-		quotedMessage, quotedStanzaID, quotedParticipant = extractQuotedContext(message)
+		quotedMessage, quotedStanzaID, quotedParticipant = extractQuotedContext(message.ExtendedTextMessage.GetContextInfo())
 	case message.ImageMessage != nil:
 		mediaType = "image"
 		body = message.ImageMessage.GetCaption()
@@ -114,12 +114,11 @@ func parseMessage(ctx context.Context, client *whatsmeow.Client, msg *events.Mes
 		if message.DocumentMessage.GetTitle() != message.DocumentMessage.GetCaption() {
 			body = message.DocumentMessage.GetCaption()
 		}
-	case message.StickerMessage != nil:
-		mediaType = "sticker"
-		if message.StickerMessage.IsAnimated != nil && *message.StickerMessage.IsAnimated {
-			mediaType = "animated_sticker"
+	default:
+		if sticker, kind := helper.ParseStickerMedia(message); sticker != nil {
+			media, mediaType = sticker, kind
+			quotedMessage, quotedStanzaID, quotedParticipant = extractQuotedContext(sticker.GetContextInfo())
 		}
-		media = message.StickerMessage
 	}
 
 	parsedMsg := &dto.ParsedMsg{
@@ -143,22 +142,17 @@ func parseMessage(ctx context.Context, client *whatsmeow.Client, msg *events.Mes
 		Timestamp:     msg.Info.Timestamp,
 		Body:          helper.TrimString(body),
 		Media:         &media,
-		MediaType:     dto.MediaType(mediaType),
+		MediaType:     mediaType,
 		MediaFilename: mediaFilename,
 	}
 
 	return parsedMsg, true
 }
 
-func extractQuotedContext(message *waE2E.Message) (*waE2E.Message, *types.MessageID, *string) {
-	if message == nil || message.ExtendedTextMessage == nil {
+func extractQuotedContext(contextInfo *waE2E.ContextInfo) (*waE2E.Message, *types.MessageID, *string) {
+	quotedMessage := contextInfo.GetQuotedMessage()
+	if quotedMessage == nil {
 		return nil, nil, nil
 	}
-
-	contextInfo := message.ExtendedTextMessage.GetContextInfo()
-	if contextInfo == nil || contextInfo.GetQuotedMessage() == nil {
-		return nil, nil, nil
-	}
-
-	return contextInfo.GetQuotedMessage(), contextInfo.StanzaID, contextInfo.Participant
+	return quotedMessage, contextInfo.StanzaID, contextInfo.Participant
 }

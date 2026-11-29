@@ -35,7 +35,7 @@ func buildHelpMessage(msg *dto.ParsedMsg) string {
 	*Media Tools*
 	- /sticker (s, stiker) [pack name] - Convert image, video, or document media to sticker
 	- /soundsticker (ss, soundstiker) - Create an animated sticker with sound from a video
-	- /toimg - Convert sticker to image or GIF output
+	- /toimg - Convert stickers to images or GIFs, or stickers with sound to videos
 	- /ocr - Extract text from an image
 
 	*Group Tools*
