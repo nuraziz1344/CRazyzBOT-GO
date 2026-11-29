@@ -39,6 +39,7 @@ type Manager struct {
 	store            storage.ProxyStore
 	probeURL         string // endpoint used to test proxy reachability
 	refreshing       bool   // true while a Refresh is running, guards against overlap
+	checking         bool   // stored pool check in progress; excludes refreshes
 
 	lastCheck     time.Time
 	lastSourcesOK int
@@ -117,21 +118,29 @@ func (m *Manager) SetStore(store storage.ProxyStore) {
 	m.store = store
 }
 
-// Start loads the persisted pool synchronously and spawns a background
-// goroutine that performs the first refresh and then periodic refreshes, so
-// the caller is never blocked on network I/O.
-func (m *Manager) Start(ctx context.Context) {
+// Start loads the persisted pool synchronously, then refreshes lists and checks
+// stored proxies in the background. A non-positive check interval disables
+// periodic stored-proxy checking.
+func (m *Manager) Start(ctx context.Context, checkInterval time.Duration) {
 	m.loadPersistedPool(ctx)
 
 	go func() {
 		m.Refresh(ctx)
 		ticker := time.NewTicker(m.refreshInterval)
 		defer ticker.Stop()
+		var checks <-chan time.Time
+		if checkInterval > 0 && m.store != nil {
+			checkTicker := time.NewTicker(checkInterval)
+			defer checkTicker.Stop()
+			checks = checkTicker.C
+		}
 
 		for {
 			select {
 			case <-ticker.C:
 				m.Refresh(ctx)
+			case <-checks:
+				m.checkStoredPool(ctx)
 			case <-ctx.Done():
 				return
 			}
@@ -155,25 +164,32 @@ func (m *Manager) loadPersistedPool(ctx context.Context) {
 		return
 	}
 
-	m.mu.Lock()
-	m.pool = make([]Proxy, 0, len(proxies))
-	for _, p := range proxies {
-		m.pool = append(m.pool, Proxy{Address: p.Address, Country: p.Country, Source: p.Source})
-	}
-	m.lastRefresh = proxies[0].LastSeen
-	m.mu.Unlock()
+	m.setPersistedPool(proxies)
 	logutil.Lifecycle(ctx, "Proxy: loaded persisted pool", "count", len(proxies))
 }
 
+func (m *Manager) setPersistedPool(records []storage.ProxyRecord) {
+	pool := make([]Proxy, len(records))
+	for i, p := range records {
+		pool[i] = Proxy{Address: p.Address, Country: p.Country, Source: p.Source}
+	}
+	m.mu.Lock()
+	m.pool = pool
+	if len(records) > 0 && records[0].LastSeen.After(m.lastRefresh) {
+		m.lastRefresh = records[0].LastSeen
+	}
+	m.mu.Unlock()
+}
+
 // Refresh fetches proxy lists from all sources and updates the pool. It is
-// safe to call manually while the background loop runs: overlapping refreshes
+// safe to call manually while the background loop runs: overlapping updates
 // are skipped.
 func (m *Manager) Refresh(ctx context.Context) {
 	if logutil.GetLogID(ctx) == "" {
 		ctx = logutil.WithLogID(ctx)
 	}
 	if !m.beginRefresh() {
-		logutil.Debug(ctx, "Proxy: refresh already in progress, skipping")
+		logutil.Debug(ctx, "Proxy: pool update already in progress, skipping refresh")
 		return
 	}
 	defer m.endRefresh()
@@ -184,7 +200,7 @@ func (m *Manager) Refresh(ctx context.Context) {
 func (m *Manager) beginRefresh() bool {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.refreshing {
+	if m.refreshing || m.checking {
 		return false
 	}
 	m.refreshing = true
@@ -239,7 +255,16 @@ func (m *Manager) doRefresh(ctx context.Context) {
 	}
 
 	testedCount := len(unique)
-	reachable := m.filterReachable(ctx, unique)
+	passed := m.probeProxies(ctx, testedCount, func(i int) string { return unique[i].Address })
+	if ctx.Err() != nil {
+		return
+	}
+	reachable := unique[:0]
+	for i, ok := range passed {
+		if ok {
+			reachable = append(reachable, unique[i])
+		}
+	}
 	if len(reachable) == 0 {
 		m.recordCheck(sourcesOK, testedCount, 0)
 		logutil.Warn(ctx, "Proxy: no reachable proxies found, keeping old pool")
@@ -273,6 +298,53 @@ func (m *Manager) doRefresh(ctx context.Context) {
 	}
 
 	logutil.Info(ctx, "Proxy: pool updated", "unique", len(unique), "sources_ok", sourcesOK)
+}
+
+// checkStoredPool probes the current database snapshot without fetching lists.
+func (m *Manager) checkStoredPool(ctx context.Context) {
+	m.mu.Lock()
+	if m.refreshing || m.checking {
+		m.mu.Unlock()
+		return
+	}
+	m.checking = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		m.checking = false
+		m.mu.Unlock()
+	}()
+
+	records, err := m.store.LoadProxyPool(ctx)
+	if err != nil {
+		logutil.Error(ctx, "Proxy: failed to load pool for health check", "error", err)
+		return
+	}
+	tested := len(records)
+	passed := m.probeProxies(ctx, tested, func(i int) string { return records[i].Address })
+	if ctx.Err() != nil {
+		return
+	}
+	var failed []storage.ProxyRecord
+	for i, ok := range passed {
+		if !ok {
+			failed = append(failed, records[i])
+		}
+	}
+	if len(failed) > 0 {
+		if err := m.store.DeleteFailedProxies(ctx, failed); err != nil {
+			logutil.Error(ctx, "Proxy: failed to prune stored pool", "error", err)
+			return
+		}
+		// The crawler may have written a newer snapshot during the probes.
+		records, err = m.store.LoadProxyPool(ctx)
+		if err != nil {
+			logutil.Error(ctx, "Proxy: failed to reload pruned pool", "error", err)
+			return
+		}
+	}
+	m.setPersistedPool(records)
+	logutil.Debug(ctx, "Proxy: stored pool checked", "tested", tested, "failed", len(failed), "active", len(records))
 }
 
 // GetRandom returns a random proxy from the pool
@@ -389,54 +461,33 @@ func (m *Manager) testProxy(ctx context.Context, addr string) bool {
 	return resp.StatusCode == 200
 }
 
-// filterReachable probes candidates concurrently and returns only proxies that
-// successfully answer the proxy test endpoint. The worker limit prevents a
-// large public list from exhausting local sockets or file descriptors.
-func (m *Manager) filterReachable(ctx context.Context, candidates []Proxy) []Proxy {
+// probeProxies checks addresses concurrently and reports results in input order.
+func (m *Manager) probeProxies(ctx context.Context, count int, addressAt func(int) string) []bool {
+	if count == 0 {
+		return nil
+	}
 	const workers = 32
-	type result struct {
-		index int
-		proxy Proxy
-	}
-
 	jobs := make(chan int)
-	results := make(chan result, len(candidates))
+	passed := make([]bool, count)
 	var wg sync.WaitGroup
-	workerCount := workers
-	if len(candidates) < workerCount {
-		workerCount = len(candidates)
-	}
-	for i := 0; i < workerCount; i++ {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			for index := range jobs {
-				if m.testProxy(ctx, candidates[index].Address) {
-					results <- result{index: index, proxy: candidates[index]}
-				}
+	for range min(workers, count) {
+		wg.Go(func() {
+			for i := range jobs {
+				passed[i] = m.testProxy(ctx, addressAt(i))
 			}
-		}()
+		})
 	}
-
-	for index := range candidates {
+send:
+	for i := range count {
 		select {
-		case jobs <- index:
+		case jobs <- i:
 		case <-ctx.Done():
-			close(jobs)
-			wg.Wait()
-			close(results)
-			return nil
+			break send
 		}
 	}
 	close(jobs)
 	wg.Wait()
-	close(results)
-
-	reachable := make([]Proxy, 0, len(results))
-	for result := range results {
-		reachable = append(reachable, result.proxy)
-	}
-	return reachable
+	return passed
 }
 
 // PreferredCountry returns the configured preferred country code

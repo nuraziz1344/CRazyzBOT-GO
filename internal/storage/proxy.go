@@ -30,6 +30,7 @@ type ProxyRecord struct {
 type ProxyStore interface {
 	ReplaceProxyPool(ctx context.Context, proxies []ProxyRecord) error
 	LoadProxyPool(ctx context.Context) ([]ProxyRecord, error)
+	DeleteFailedProxies(ctx context.Context, failed []ProxyRecord) error
 }
 
 func (s *PostgresSubscriptionStore) ReplaceProxyPool(ctx context.Context, proxies []ProxyRecord) error {
@@ -67,6 +68,28 @@ func (s *PostgresSubscriptionStore) ReplaceProxyPool(ctx context.Context, proxie
 		return fmt.Errorf("failed to commit proxy pool: %w", err)
 	}
 	return nil
+}
+
+// DeleteFailedProxies removes only the versions that were actually probed.
+// A crawler in another process may have refreshed an address since it was read.
+func (s *PostgresSubscriptionStore) DeleteFailedProxies(ctx context.Context, failed []ProxyRecord) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin proxy pruning transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx, `DELETE FROM proxy_pool WHERE address = $1 AND last_seen = $2`)
+	if err != nil {
+		return fmt.Errorf("failed to prepare proxy pruning: %w", err)
+	}
+	defer stmt.Close()
+	for _, p := range failed {
+		if _, err := stmt.ExecContext(ctx, p.Address, p.LastSeen); err != nil {
+			return fmt.Errorf("failed to prune proxy %q: %w", p.Address, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *PostgresSubscriptionStore) LoadProxyPool(ctx context.Context) ([]ProxyRecord, error) {

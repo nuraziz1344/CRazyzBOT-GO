@@ -23,6 +23,7 @@ type Config struct {
 	ProxyEnabled         bool
 	ProxyCountry         string
 	ProxyRefreshInterval time.Duration
+	ProxyCheckInterval   time.Duration
 }
 
 func LoadConfig() *Config {
@@ -67,6 +68,14 @@ func LoadConfig() *Config {
 			slog.Warn("Invalid PROXY_REFRESH_INTERVAL, using default", "value", val, "default", refreshInterval.String(), "error", err)
 		}
 	}
+	checkInterval := 5 * time.Minute
+	if val := os.Getenv("PROXY_CHECK_INTERVAL"); val != "" {
+		if d, err := time.ParseDuration(val); err == nil && d > 0 {
+			checkInterval = d
+		} else {
+			slog.Warn("Invalid PROXY_CHECK_INTERVAL, using default", "value", val, "default", checkInterval.String())
+		}
+	}
 
 	return &Config{
 		PostgresDSN:            postgresDSN,
@@ -76,5 +85,6 @@ func LoadConfig() *Config {
 		ProxyEnabled:           proxyEnabled == "true" || proxyEnabled == "1",
 		ProxyCountry:           proxyCountry,
 		ProxyRefreshInterval:   refreshInterval,
+		ProxyCheckInterval:     checkInterval,
 	}
 }

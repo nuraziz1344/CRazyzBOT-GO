@@ -76,8 +76,8 @@ func main() {
 	if cfg.ProxyEnabled {
 		proxyManager = proxy.NewManager(cfg.ProxyCountry, cfg.ProxyRefreshInterval)
 		proxyManager.SetStore(subscriptionStore)
-		proxyManager.Start(ctx)
-		logutil.Lifecycle(ctx, "Proxy manager started", "country", cfg.ProxyCountry, "refresh", cfg.ProxyRefreshInterval.String())
+		proxyManager.Start(ctx, cfg.ProxyCheckInterval)
+		logutil.Lifecycle(ctx, "Proxy manager started", "country", cfg.ProxyCountry, "refresh", cfg.ProxyRefreshInterval.String(), "check", cfg.ProxyCheckInterval.String())
 		downloaderOpts = append(downloaderOpts, downloader.WithProxyManager(proxyManager))
 	}
 	downloaderService := downloader.NewService(downloaderOpts...)
