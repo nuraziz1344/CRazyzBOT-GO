@@ -53,7 +53,7 @@ func buildSoundStickerFromVideo(ctx context.Context, inputPath, packName string,
 	ctx, cancel := context.WithTimeout(ctx, cfg.EncodeTimeout)
 	defer cancel()
 
-	probed, probeErr := helper.GetVideoDuration(inputPath)
+	probed, probeErr := helper.GetVideoDurationContext(ctx, inputPath)
 	decision := resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
 
 	ogg, seconds, err := helper.ExtractSoundStickerAudio(ctx, inputPath, decision.TrimDuration)
@@ -124,6 +124,7 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 	mediaBytes, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "Error downloading media", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -148,6 +149,7 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 	defer os.Remove(inputPath)
 	if err := os.WriteFile(inputPath, mediaBytes, 0644); err != nil {
 		logutil.Error(ctx, "Error writing temp file", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -157,22 +159,23 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 			helper.SendTextMessage(ctx, c, msg.From, "This video has no audio, so there is nothing to put in a sound sticker.", buildQuotedMessage(msg))
 			return
 		}
-		if errors.Is(err, context.DeadlineExceeded) {
-			logutil.Error(ctx, "Sound sticker encoding timed out", "timeout", cfg.EncodeTimeout.String(), "error", err)
-			helper.SendTextMessage(ctx, c, msg.From, "Sound sticker conversion timed out. Try a shorter or smaller video.", buildQuotedMessage(msg))
-			return
-		}
 		var tooLarge *stickerTooLargeError
 		if errors.As(err, &tooLarge) {
 			sendStickerTooLargeError(ctx, c, msg, tooLarge)
 			return
 		}
-		logutil.Error(ctx, "Error building sound sticker", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			logutil.Error(ctx, "Sound sticker encoding timed out", "timeout", cfg.EncodeTimeout.String(), "error", err)
+		} else {
+			logutil.Error(ctx, "Error building sound sticker", "error", err)
+		}
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	if err := helper.SendSoundStickerMessage(ctx, c, msg.From, webp, ogg, seconds, true, buildQuotedMessage(msg)); err != nil {
 		logutil.Error(ctx, "Error sending sound sticker", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 

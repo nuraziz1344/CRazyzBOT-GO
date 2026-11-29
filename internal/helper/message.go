@@ -83,12 +83,11 @@ func SendStickerMessage(ctx context.Context, c *whatsmeow.Client, from types.JID
 		stickerMessage.ContextInfo = GenerateReplyContextInfo(quoted)
 	}
 	_, err = c.SendMessage(context.Background(), from, &waE2E.Message{StickerMessage: stickerMessage})
-
 	if err != nil {
 		logutil.Error(ctx, "Error sending sticker message", "error", err, "to", from.String())
 	}
 
-	return nil
+	return err
 }
 
 func SendImageMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, media *[]byte, quoted *dto.Quoted) error {
@@ -113,12 +112,11 @@ func SendImageMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, 
 		imageMessage.ContextInfo = GenerateReplyContextInfo(quoted)
 	}
 	_, err = c.SendMessage(context.Background(), from, &waE2E.Message{ImageMessage: imageMessage})
-
 	if err != nil {
 		logutil.Error(ctx, "Error sending image message", "error", err, "to", from.String())
 	}
 
-	return nil
+	return err
 }
 
 func SendImageMessageWithCaption(ctx context.Context, c *whatsmeow.Client, from types.JID, media *[]byte, caption string, quoted *dto.Quoted) error {
@@ -147,12 +145,11 @@ func SendImageMessageWithCaption(ctx context.Context, c *whatsmeow.Client, from 
 		imageMessage.ContextInfo = GenerateReplyContextInfo(quoted)
 	}
 	_, err = c.SendMessage(context.Background(), from, &waE2E.Message{ImageMessage: imageMessage})
-
 	if err != nil {
 		logutil.Error(ctx, "Error sending image with caption", "error", err, "to", from.String())
 	}
 
-	return nil
+	return err
 }
 
 func SendGifMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, media *[]byte, quoted *dto.Quoted) error {
@@ -178,12 +175,11 @@ func SendGifMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, me
 		videoMessage.ContextInfo = GenerateReplyContextInfo(quoted)
 	}
 	_, err = c.SendMessage(context.Background(), from, &waE2E.Message{VideoMessage: videoMessage})
-
 	if err != nil {
 		logutil.Error(ctx, "Error sending GIF message", "error", err, "to", from.String())
 	}
 
-	return nil
+	return err
 }
 
 func SendVideoMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, media *[]byte, caption string, quoted *dto.Quoted) error {

@@ -52,6 +52,9 @@ func HandleTagAll(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, 
 		})
 	}
 
+	if contextInfo == nil {
+		contextInfo = &waE2E.ContextInfo{}
+	}
 	contextInfo.MentionedJID = mentionedJIDs
 	if _, err := c.SendMessage(ctx, msg.From, &waE2E.Message{
 		ExtendedTextMessage: &waE2E.ExtendedTextMessage{

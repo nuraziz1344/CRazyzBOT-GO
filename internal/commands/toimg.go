@@ -2,9 +2,11 @@ package commands
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
+	"time"
 
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
@@ -13,6 +15,8 @@ import (
 
 	"go.mau.fi/whatsmeow"
 )
+
+const toImgTimeout = 60 * time.Second
 
 func getSticker(msg *dto.ParsedMsg) (media *whatsmeow.DownloadableMessage) {
 	if msg.MediaType == dto.MediaSticker || msg.MediaType == dto.MediaAnimatedSticker {
@@ -43,45 +47,41 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 	helper.SendProcessingMessage(ctx, c, msg)
 	bytes, err := c.Download(ctx, *sticker)
 	if err != nil {
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to download sticker.", nil)
 		logutil.Error(ctx, "Failed to download sticker", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
+
+	convertCtx, cancel := context.WithTimeout(ctx, toImgTimeout)
+	defer cancel()
 
 	var out []byte
-	animated := isAnimated(bytes)
+	animated := isAnimated(convertCtx, bytes)
 	if animated {
-		out, err = toMp4(bytes)
+		out, err = toMp4(convertCtx, bytes)
 	} else {
-		out, err = toImg(bytes)
+		out, err = toImg(convertCtx, bytes)
 	}
 
 	if err != nil {
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to convert sticker.", nil)
 		logutil.Error(ctx, "Failed to convert sticker", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	if animated {
-		err = helper.SendGifMessage(ctx, c, msg.From, &out, &dto.Quoted{
-			QuotedMessage: msg.Message,
-			StanzaID:      &msg.StanzaID,
-			Participant:   &msg.Participant,
-		})
+		err = helper.SendGifMessage(ctx, c, msg.From, &out, msg.AsQuoted())
 	} else {
-		err = helper.SendImageMessage(ctx, c, msg.From, &out, &dto.Quoted{
-			QuotedMessage: msg.Message,
-			StanzaID:      &msg.StanzaID,
-			Participant:   &msg.Participant,
-		})
+		err = helper.SendImageMessage(ctx, c, msg.From, &out, msg.AsQuoted())
 	}
 
 	if err != nil {
-		logutil.Error(ctx, "Failed to send image", "error", err)
+		logutil.Error(ctx, "Failed to send converted sticker", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 	}
 }
 
-func toImg(b []byte) ([]byte, error) {
+func toImg(ctx context.Context, b []byte) ([]byte, error) {
 	tempInput := helper.Temp(".webp")
 	tempOutput := helper.Temp(".png")
 
@@ -96,8 +96,11 @@ func toImg(b []byte) ([]byte, error) {
 	}
 
 	defer os.Remove(tempInput)
-	err = exec.Command(ffmpeg, "-i", tempInput, tempOutput).Run()
+	err = exec.CommandContext(ctx, ffmpeg, "-i", tempInput, tempOutput).Run()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("ffmpeg toImg: %w (%v)", ctx.Err(), err)
+		}
 		return nil, err
 	}
 
@@ -110,7 +113,7 @@ func toImg(b []byte) ([]byte, error) {
 	return b, nil
 }
 
-func toMp4(b []byte) ([]byte, error) {
+func toMp4(ctx context.Context, b []byte) ([]byte, error) {
 	tempInput := helper.Temp(".webp")
 	tempOutput := helper.Temp(".mp4")
 
@@ -125,8 +128,11 @@ func toMp4(b []byte) ([]byte, error) {
 	}
 
 	defer os.Remove(tempInput)
-	err = exec.Command(iMagick, "convert", tempInput, tempOutput).Run()
+	err = exec.CommandContext(ctx, iMagick, "convert", tempInput, tempOutput).Run()
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("magick toMp4: %w (%v)", ctx.Err(), err)
+		}
 		return nil, err
 	}
 
@@ -139,7 +145,7 @@ func toMp4(b []byte) ([]byte, error) {
 	return b, nil
 }
 
-func isAnimated(b []byte) bool {
+func isAnimated(ctx context.Context, b []byte) bool {
 	iMagick, err := exec.LookPath("magick")
 	if err != nil {
 		return false
@@ -152,7 +158,7 @@ func isAnimated(b []byte) bool {
 	}
 
 	defer os.Remove(tempInput)
-	out, err := exec.Command(iMagick, "identify", tempInput).Output()
+	out, err := exec.CommandContext(ctx, iMagick, "identify", tempInput).Output()
 	if err != nil {
 		return false
 	}

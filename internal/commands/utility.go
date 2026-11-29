@@ -26,7 +26,7 @@ func NewUtilityHandler(shippingService services.ShippingProvider) *UtilityHandle
 
 func (h *UtilityHandler) HandleResi(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "Resi command", "args", args, "from", msg.From.String())
-	parts := strings.Split(args, " ")
+	parts := strings.Fields(args)
 	if len(parts) < 2 {
 		helper.SendTextMessage(ctx, c, msg.From, "Usage: /cekresi <courier> <awb>", msg.AsQuoted())
 		return
@@ -45,8 +45,12 @@ func (h *UtilityHandler) HandleResi(ctx context.Context, c *whatsmeow.Client, ms
 	reply := fmt.Sprintf("Resi: %s (%s)\nStatus: %s\n\nHistory:\n",
 		res.AWB, res.Courier, res.Status)
 
-	for _, h := range res.History {
-		reply += fmt.Sprintf("- %s: %s\n", h.Date, h.Description)
+	if len(res.History) == 0 {
+		reply += "- No tracking history yet.\n"
+	} else {
+		for _, h := range res.History {
+			reply += fmt.Sprintf("- %s: %s\n", h.Date, h.Description)
+		}
 	}
 
 	helper.SendTextMessage(ctx, c, msg.From, reply, msg.AsQuoted())

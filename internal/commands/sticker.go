@@ -251,6 +251,7 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 	media, mediaType, ok := resolveStickerMedia(msg)
 	if !ok {
 		logutil.Debug(ctx, "No media found for sticker generation", "from", msg.From.String())
+		helper.SendTextMessage(ctx, c, msg.From, "Please send or reply to an image or video with this command to create a sticker.", msg.AsQuoted())
 		return
 	}
 
@@ -258,6 +259,7 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 	res, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "Error downloading media", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -265,42 +267,44 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 	inputPath, err := writeStickerInput(res, ext)
 	if err != nil {
 		logutil.Error(ctx, "Error preparing sticker input", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 	defer os.Remove(inputPath)
 
 	cfg := loadStickerConfig()
-	var decision animatedDurationDecision
-	if isAnimated {
-		probed, probeErr := helper.GetVideoDuration(inputPath)
-		decision = resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
-	}
-
 	encodeCtx, cancel := context.WithTimeout(ctx, cfg.EncodeTimeout)
 	defer cancel()
+
+	var decision animatedDurationDecision
+	if isAnimated {
+		probed, probeErr := helper.GetVideoDurationContext(encodeCtx, inputPath)
+		decision = resolveAnimatedDuration(probed, probeErr, forceFull, cfg)
+	}
 
 	passes := buildStickerEncodePasses(isAnimated, decision.TrimDuration, decision.EffectiveDuration, cfg.MaxSizeBytes)
 	res, err = encodeStickerWithAutoFit(cfg.MaxSizeBytes, passes, func(opts helper.StickerEncodeOptions) ([]byte, error) {
 		return runStickerFFmpeg(encodeCtx, inputPath, packName, opts)
 	})
 	if err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
-			logutil.Error(ctx, "Sticker encoding timed out", "timeout", cfg.EncodeTimeout.String(), "error", err)
-			helper.SendTextMessage(ctx, c, msg.From, "Sticker conversion timed out. Try a shorter or smaller video.", buildQuotedMessage(msg))
-			return
-		}
 		var tooLarge *stickerTooLargeError
 		if errors.As(err, &tooLarge) {
 			sendStickerTooLargeError(ctx, c, msg, tooLarge)
 			return
 		}
-		logutil.Error(ctx, "Error generating sticker", "error", err)
+		if errors.Is(err, context.DeadlineExceeded) {
+			logutil.Error(ctx, "Sticker encoding timed out", "timeout", cfg.EncodeTimeout.String(), "error", err)
+		} else {
+			logutil.Error(ctx, "Error generating sticker", "error", err)
+		}
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
 	err = helper.SendStickerMessage(ctx, c, msg.From, &res, isAnimated, buildQuotedMessage(msg))
 	if err != nil {
 		logutil.Error(ctx, "Error sending sticker message", "error", err)
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -403,7 +407,7 @@ func runStickerFFmpeg(ctx context.Context, inputPath, packName string, opts help
 		return nil, err
 	}
 
-	res, err = addStickerMetadata(res, resolveStickerPackName(packName), resolveStickerAuthor())
+	res, err = addStickerMetadata(ctx, res, resolveStickerPackName(packName), resolveStickerAuthor())
 	if err != nil {
 		logutil.Warn(ctx, "Failed to add sticker metadata", "error", err)
 	}
@@ -432,7 +436,7 @@ func resolveStickerPackName(packName string) string {
 
 // addStickerMetadata adds WhatsApp-compatible EXIF metadata to WebP sticker
 // Based on: https://github.com/Nurutomo/wabot-aq/blob/542ff69e4e2b82423b5875f90157dcd4f9ffb4e3/lib/sticker.js#L136
-func addStickerMetadata(webpData []byte, packName, author string) ([]byte, error) {
+func addStickerMetadata(ctx context.Context, webpData []byte, packName, author string) ([]byte, error) {
 	// Generate random sticker pack ID (32 bytes = 64 hex chars)
 	packID := make([]byte, 32)
 	if _, err := rand.Read(packID); err != nil {
@@ -490,8 +494,11 @@ func addStickerMetadata(webpData []byte, packName, author string) ([]byte, error
 	}
 
 	// Use webpmux to add EXIF
-	cmd := exec.Command(webpMux, "-set", "exif", tempExif, tempInput, "-o", tempOutput)
+	cmd := exec.CommandContext(ctx, webpMux, "-set", "exif", tempExif, tempInput, "-o", tempOutput)
 	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("webpmux: %w (%v)", ctx.Err(), err)
+		}
 		return nil, err
 	}
 

@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"os"
+	"time"
 
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
@@ -12,6 +13,8 @@ import (
 
 	"go.mau.fi/whatsmeow"
 )
+
+const ocrTimeout = 60 * time.Second
 
 func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "OCR command", "from", msg.From.String())
@@ -35,7 +38,7 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 	data, err := c.Download(ctx, *media)
 	if err != nil {
 		logutil.Error(ctx, "OCR download failed", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to download image", msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -44,12 +47,15 @@ func HandleOCR(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, arg
 	err = os.WriteFile(tempFile, data, 0644)
 	if err != nil {
 		logutil.Error(ctx, "OCR temp file write failed", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to save temp file", msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 	defer os.Remove(tempFile)
 
-	text, err := ocr.Recognize(tempFile)
+	ocrCtx, cancel := context.WithTimeout(ctx, ocrTimeout)
+	defer cancel()
+
+	text, err := ocr.RecognizeContext(ocrCtx, tempFile)
 	if err != nil {
 		logutil.Error(ctx, "OCR recognition failed", "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())

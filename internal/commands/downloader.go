@@ -3,6 +3,7 @@ package commands
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
@@ -14,6 +15,8 @@ import (
 
 	"go.mau.fi/whatsmeow"
 )
+
+const downloaderTimeout = 3 * time.Minute
 
 type DownloaderHandler struct {
 	service      *downloader.Service
@@ -108,7 +111,10 @@ func (h *DownloaderHandler) HandleYoutubeDLP(ctx context.Context, c *whatsmeow.C
 
 	helper.SendProcessingMessage(ctx, c, msg)
 
-	result, err := h.service.DownloadYouTubeViaYtDlp(ctx, url)
+	dlCtx, cancel := context.WithTimeout(ctx, downloaderTimeout)
+	defer cancel()
+
+	result, err := h.service.DownloadYouTubeViaYtDlp(dlCtx, url)
 	if err != nil {
 		logutil.Error(ctx, "YoutubeDLP failed", "url", url, "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
@@ -117,7 +123,7 @@ func (h *DownloaderHandler) HandleYoutubeDLP(ctx context.Context, c *whatsmeow.C
 
 	if err := sendDownloadResult(ctx, c, msg, result, true); err != nil {
 		logutil.Error(ctx, "YoutubeDLP send error", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 }
@@ -132,7 +138,10 @@ func (h *DownloaderHandler) HandleYoutubeDL3(ctx context.Context, c *whatsmeow.C
 
 	helper.SendProcessingMessage(ctx, c, msg)
 
-	result, err := h.service.DownloadYouTubeViaTool77(ctx, url)
+	dlCtx, cancel := context.WithTimeout(ctx, downloaderTimeout)
+	defer cancel()
+
+	result, err := h.service.DownloadYouTubeViaTool77(dlCtx, url)
 	if err != nil {
 		logutil.Error(ctx, "YoutubeDL3 failed", "url", url, "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
@@ -141,7 +150,7 @@ func (h *DownloaderHandler) HandleYoutubeDL3(ctx context.Context, c *whatsmeow.C
 
 	if err := sendDownloadResult(ctx, c, msg, result, true); err != nil {
 		logutil.Error(ctx, "YoutubeDL3 send error", "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 }
@@ -156,7 +165,10 @@ func (h *DownloaderHandler) HandleDownloader(ctx context.Context, c *whatsmeow.C
 
 	helper.SendProcessingMessage(ctx, c, msg)
 
-	results, err := h.service.Resolve(ctx, url)
+	dlCtx, cancel := context.WithTimeout(ctx, downloaderTimeout)
+	defer cancel()
+
+	results, err := h.service.Resolve(dlCtx, url)
 	if err != nil {
 		if err.Error() == "invalid URL" || err.Error() == "unsupported downloader URL" {
 			logutil.Debug(ctx, "Download invalid or unsupported URL", "url", url, "error", err)
@@ -175,7 +187,7 @@ func (h *DownloaderHandler) HandleDownloader(ctx context.Context, c *whatsmeow.C
 	for i, result := range results {
 		if err := sendDownloadResult(ctx, c, msg, result, i == 0); err != nil {
 			logutil.Error(ctx, "Downloader send error", "error", err)
-			helper.SendTextMessage(ctx, c, msg.From, "Failed to send media", msg.AsQuoted())
+			helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 			return
 		}
 	}
@@ -188,7 +200,7 @@ func (h *DownloaderHandler) HandleProxyStatus(ctx context.Context, c *whatsmeow.
 	}
 
 	stats := h.proxyManager.PoolStats()
-	total := stats["total"].(int)
+	total, _ := stats["total"].(int)
 
 	reply := fmt.Sprintf("📡 *Proxy Pool Status*\n\nTotal proxies: %d\n", total)
 	reply += fmt.Sprintf("Last refresh: %s\n", stats["last_refresh"])

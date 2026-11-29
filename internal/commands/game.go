@@ -64,13 +64,17 @@ func (h *GameHandler) HandleMinecraft(ctx context.Context, c *whatsmeow.Client, 
 		return
 	}
 
-	parts := strings.Split(args, " ")
+	parts := strings.Fields(args)
+	if len(parts) == 0 {
+		helper.SendTextMessage(ctx, c, msg.From, "Please provide a server IP.\nExample: /mc mc.hypixel.net", msg.AsQuoted())
+		return
+	}
 	ip := parts[0]
 
 	status, err := h.mcService.GetStatus(ctx, ip)
 	if err != nil {
 		logutil.Error(ctx, "Minecraft server status failed", "ip", ip, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Failed to get server status", msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 

@@ -57,7 +57,7 @@ func (h *ReligionHandler) HandlePrayer(ctx context.Context, c *whatsmeow.Client,
 		cities, err := h.prayerService.SearchCity(ctx, keyword)
 		if err != nil {
 			logutil.Error(ctx, "City search failed", "keyword", keyword, "error", err)
-			helper.SendTextMessage(ctx, c, msg.From, "Error searching city", msg.AsQuoted())
+			helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 			return
 		}
 
@@ -92,7 +92,7 @@ func (h *ReligionHandler) HandlePrayer(ctx context.Context, c *whatsmeow.Client,
 	schedule, err := h.prayerService.GetSchedule(ctx, cities[0].ID)
 	if err != nil {
 		logutil.Error(ctx, "Prayer schedule fetch failed", "cityID", cities[0].ID, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, "Error getting schedule", msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -129,7 +129,7 @@ func (h *ReligionHandler) handlePrayerSubscribe(ctx context.Context, c *whatsmeo
 
 	if err := store.SetPrayerSubscription(ctx, msg.From.String(), city.ID); err != nil {
 		logutil.Error(ctx, "Prayer subscribe failed", "jid", msg.From.String(), "city", city.ID, "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to subscribe: %v", err), msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -166,7 +166,7 @@ func (h *ReligionHandler) handlePrayerUnsubscribe(ctx context.Context, c *whatsm
 	logutil.Info(ctx, "Prayer unsubscribe", "jid", msg.From.String())
 	if err := store.DeletePrayerSubscription(ctx, msg.From.String()); err != nil {
 		logutil.Error(ctx, "Prayer unsubscribe failed", "jid", msg.From.String(), "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to unsubscribe: %v", err), msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 

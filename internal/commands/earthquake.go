@@ -2,7 +2,6 @@ package commands
 
 import (
 	"context"
-	"fmt"
 	"strings"
 
 	"crazyzbot-go/internal/dto"
@@ -72,7 +71,7 @@ func handleEarthquakeSubscribe(ctx context.Context, c *whatsmeow.Client, msg *dt
 	logutil.Info(ctx, "Earthquake subscribe", "jid", msg.From.String())
 	if err := store.SetEarthquakeSubscription(ctx, msg.From.String(), true); err != nil {
 		logutil.Error(ctx, "Earthquake subscribe failed", "jid", msg.From.String(), "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to subscribe: %v", err), msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
@@ -83,7 +82,7 @@ func handleEarthquakeUnsubscribe(ctx context.Context, c *whatsmeow.Client, msg *
 	logutil.Info(ctx, "Earthquake unsubscribe", "jid", msg.From.String())
 	if err := store.SetEarthquakeSubscription(ctx, msg.From.String(), false); err != nil {
 		logutil.Error(ctx, "Earthquake unsubscribe failed", "jid", msg.From.String(), "error", err)
-		helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Failed to unsubscribe: %v", err), msg.AsQuoted())
+		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 

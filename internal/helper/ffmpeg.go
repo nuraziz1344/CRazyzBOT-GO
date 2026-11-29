@@ -1,6 +1,7 @@
 package helper
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os/exec"
@@ -111,12 +112,17 @@ func CalculateTargetBitrate(targetBytes int, duration float64) int {
 
 // GetVideoDuration returns the duration of a video file in seconds
 func GetVideoDuration(input string) (float64, error) {
+	return GetVideoDurationContext(context.Background(), input)
+}
+
+// GetVideoDurationContext returns the duration of a video file in seconds, respecting ctx cancellation.
+func GetVideoDurationContext(ctx context.Context, input string) (float64, error) {
 	ffprobe, err := exec.LookPath("ffprobe")
 	if err != nil {
 		return 0, err
 	}
 
-	cmd := exec.Command(ffprobe,
+	cmd := exec.CommandContext(ctx, ffprobe,
 		"-v", "error",
 		"-show_entries", "format=duration",
 		"-of", "json",
@@ -125,6 +131,9 @@ func GetVideoDuration(input string) (float64, error) {
 
 	output, err := cmd.Output()
 	if err != nil {
+		if ctx.Err() != nil {
+			return 0, fmt.Errorf("ffprobe duration: %w (%v)", ctx.Err(), err)
+		}
 		return 0, err
 	}
 
