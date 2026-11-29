@@ -40,26 +40,34 @@ type Manager struct {
 	probeURL         string // endpoint used to test proxy reachability
 	refreshing       bool   // true while a Refresh is running, guards against overlap
 	checking         bool   // stored pool check in progress; excludes refreshes
+	checkInterval    time.Duration
 
-	lastCheck     time.Time
-	lastSourcesOK int
-	lastTested    int
-	lastReachable int
+	lastCrawl       ProbeStats
+	lastSourcesOK   int
+	lastStoredCheck ProbeStats
 }
 
-// Stats holds a point-in-time snapshot of the proxy pool and last check run.
+// ProbeStats reports reachability for the addresses tested in one run.
+type ProbeStats struct {
+	FinishedAt time.Time
+	Tested     int
+	Reachable  int
+}
+
+// Stats holds a point-in-time snapshot of the pool, crawler, and stored-proxy checker.
 type Stats struct {
 	ActiveCount      int
 	BySource         map[string]int
 	LastRefresh      time.Time
-	LastCheck        time.Time
+	LastCrawl        ProbeStats
+	LastStoredCheck  ProbeStats
 	Refreshing       bool
 	RefreshInterval  time.Duration
+	Checking         bool
+	CheckInterval    time.Duration
 	PreferredCountry string
 	TotalSources     int
 	LastSourcesOK    int
-	LastTested       int
-	LastReachable    int
 }
 
 // Source defines a proxy list source
@@ -122,6 +130,13 @@ func (m *Manager) SetStore(store storage.ProxyStore) {
 // stored proxies in the background. A non-positive check interval disables
 // periodic stored-proxy checking.
 func (m *Manager) Start(ctx context.Context, checkInterval time.Duration) {
+	if checkInterval < 0 || m.store == nil {
+		checkInterval = 0
+	}
+	m.mu.Lock()
+	m.checkInterval = checkInterval
+	m.mu.Unlock()
+
 	m.loadPersistedPool(ctx)
 
 	go func() {
@@ -129,7 +144,7 @@ func (m *Manager) Start(ctx context.Context, checkInterval time.Duration) {
 		ticker := time.NewTicker(m.refreshInterval)
 		defer ticker.Stop()
 		var checks <-chan time.Time
-		if checkInterval > 0 && m.store != nil {
+		if checkInterval > 0 {
 			checkTicker := time.NewTicker(checkInterval)
 			defer checkTicker.Stop()
 			checks = checkTicker.C
@@ -164,11 +179,12 @@ func (m *Manager) loadPersistedPool(ctx context.Context) {
 		return
 	}
 
-	m.setPersistedPool(proxies)
+	m.setPersistedPool(proxies, ProbeStats{})
 	logutil.Lifecycle(ctx, "Proxy: loaded persisted pool", "count", len(proxies))
 }
 
-func (m *Manager) setPersistedPool(records []storage.ProxyRecord) {
+// setPersistedPool publishes the pool and any completed stored-proxy check together.
+func (m *Manager) setPersistedPool(records []storage.ProxyRecord, check ProbeStats) {
 	pool := make([]Proxy, len(records))
 	for i, p := range records {
 		pool[i] = Proxy{Address: p.Address, Country: p.Country, Source: p.Source}
@@ -177,6 +193,9 @@ func (m *Manager) setPersistedPool(records []storage.ProxyRecord) {
 	m.pool = pool
 	if len(records) > 0 && records[0].LastSeen.After(m.lastRefresh) {
 		m.lastRefresh = records[0].LastSeen
+	}
+	if !check.FinishedAt.IsZero() {
+		m.lastStoredCheck = check
 	}
 	m.mu.Unlock()
 }
@@ -237,7 +256,7 @@ func (m *Manager) doRefresh(ctx context.Context) {
 	}
 
 	if len(allProxies) == 0 {
-		m.recordCheck(sourcesOK, 0, 0)
+		m.recordCrawl(sourcesOK, 0, 0)
 		logutil.Warn(ctx, "Proxy: no proxies fetched from any source, keeping old pool")
 		return
 	}
@@ -266,7 +285,7 @@ func (m *Manager) doRefresh(ctx context.Context) {
 		}
 	}
 	if len(reachable) == 0 {
-		m.recordCheck(sourcesOK, testedCount, 0)
+		m.recordCrawl(sourcesOK, testedCount, 0)
 		logutil.Warn(ctx, "Proxy: no reachable proxies found, keeping old pool")
 		return
 	}
@@ -277,10 +296,8 @@ func (m *Manager) doRefresh(ctx context.Context) {
 	m.mu.Lock()
 	m.pool = unique
 	m.lastRefresh = now
-	m.lastCheck = now
+	m.lastCrawl = ProbeStats{FinishedAt: now, Tested: testedCount, Reachable: len(unique)}
 	m.lastSourcesOK = sourcesOK
-	m.lastTested = testedCount
-	m.lastReachable = len(unique)
 	m.mu.Unlock()
 
 	if m.store != nil {
@@ -343,7 +360,11 @@ func (m *Manager) checkStoredPool(ctx context.Context) {
 			return
 		}
 	}
-	m.setPersistedPool(records)
+	m.setPersistedPool(records, ProbeStats{
+		FinishedAt: time.Now(),
+		Tested:     tested,
+		Reachable:  tested - len(failed),
+	})
 	logutil.Debug(ctx, "Proxy: stored pool checked", "tested", tested, "failed", len(failed), "active", len(records))
 }
 
@@ -502,16 +523,14 @@ func (m *Manager) PoolSize() int {
 	return len(m.pool)
 }
 
-func (m *Manager) recordCheck(sourcesOK, tested, reachable int) {
+func (m *Manager) recordCrawl(sourcesOK, tested, reachable int) {
 	m.mu.Lock()
-	m.lastCheck = time.Now()
+	m.lastCrawl = ProbeStats{FinishedAt: time.Now(), Tested: tested, Reachable: reachable}
 	m.lastSourcesOK = sourcesOK
-	m.lastTested = tested
-	m.lastReachable = reachable
 	m.mu.Unlock()
 }
 
-// Stats returns a point-in-time snapshot of the proxy pool and last check run.
+// Stats returns a point-in-time snapshot of the pool, crawler, and stored-proxy checker.
 func (m *Manager) Stats() Stats {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
@@ -525,14 +544,15 @@ func (m *Manager) Stats() Stats {
 		ActiveCount:      len(m.pool),
 		BySource:         sourceCount,
 		LastRefresh:      m.lastRefresh,
-		LastCheck:        m.lastCheck,
+		LastCrawl:        m.lastCrawl,
+		LastStoredCheck:  m.lastStoredCheck,
 		Refreshing:       m.refreshing,
 		RefreshInterval:  m.refreshInterval,
+		Checking:         m.checking,
+		CheckInterval:    m.checkInterval,
 		PreferredCountry: m.preferredCountry,
 		TotalSources:     len(m.sources),
 		LastSourcesOK:    m.lastSourcesOK,
-		LastTested:       m.lastTested,
-		LastReachable:    m.lastReachable,
 	}
 }
 

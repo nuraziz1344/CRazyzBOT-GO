@@ -132,6 +132,8 @@ func (h *StatsHandler) buildStatsMessage(ctx context.Context, store storage.Stor
 		state := "Active"
 		if ps.Refreshing {
 			state = "Refreshing..."
+		} else if ps.Checking {
+			state = "Checking stored proxies..."
 		} else if ps.ActiveCount == 0 {
 			state = "Empty"
 		}
@@ -143,24 +145,41 @@ func (h *StatsHandler) buildStatsMessage(ctx context.Context, store storage.Stor
 		fmt.Fprintf(&b, "• Active Proxies: %d\n", ps.ActiveCount)
 
 		switch {
-		case !ps.LastCheck.IsZero():
-			fmt.Fprintf(&b, "• Last Check: %s (%d/%d reachable, %d/%d sources)\n",
-				formatAge(now.Sub(ps.LastCheck)),
-				ps.LastReachable,
-				ps.LastTested,
+		case !ps.LastCrawl.FinishedAt.IsZero():
+			fmt.Fprintf(&b, "• Last Crawl: %s (%d/%d reachable, %d/%d sources)\n",
+				formatAge(now.Sub(ps.LastCrawl.FinishedAt)),
+				ps.LastCrawl.Reachable,
+				ps.LastCrawl.Tested,
 				ps.LastSourcesOK,
 				ps.TotalSources,
 			)
 		case !ps.LastRefresh.IsZero():
-			fmt.Fprintf(&b, "• Last Check: %s (persisted)\n", formatAge(now.Sub(ps.LastRefresh)))
+			fmt.Fprintf(&b, "• Last Crawl: %s (persisted)\n", formatAge(now.Sub(ps.LastRefresh)))
 		case ps.Refreshing:
-			b.WriteString("• Last Check: Pending\n")
+			b.WriteString("• Last Crawl: Pending\n")
 		default:
-			b.WriteString("• Last Check: Never\n")
+			b.WriteString("• Last Crawl: Never\n")
 		}
 
 		if ps.RefreshInterval > 0 {
 			fmt.Fprintf(&b, "• Refresh Interval: %s\n", formatInterval(ps.RefreshInterval))
+		}
+		if ps.CheckInterval > 0 {
+			switch {
+			case !ps.LastStoredCheck.FinishedAt.IsZero():
+				fmt.Fprintf(&b, "• Last Stored Proxy Check: %s (%d/%d reachable)\n",
+					formatAge(now.Sub(ps.LastStoredCheck.FinishedAt)),
+					ps.LastStoredCheck.Reachable,
+					ps.LastStoredCheck.Tested,
+				)
+			case ps.Checking:
+				b.WriteString("• Last Stored Proxy Check: In progress\n")
+			default:
+				b.WriteString("• Last Stored Proxy Check: Never\n")
+			}
+			fmt.Fprintf(&b, "• Stored Proxy Check Interval: %s\n", formatInterval(ps.CheckInterval))
+		} else {
+			b.WriteString("• Stored Proxy Checker: Disabled\n")
 		}
 		b.WriteString("\n")
 	}
