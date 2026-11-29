@@ -37,8 +37,28 @@ type Manager struct {
 	sources          []Source
 	preferredCountry string // ISO code to prefer, e.g. "ID" for Indonesia
 	store            storage.ProxyStore
-	probeURL         string   // endpoint used to test proxy reachability
-	refreshing       bool     // true while a Refresh is running, guards against overlap
+	probeURL         string // endpoint used to test proxy reachability
+	refreshing       bool   // true while a Refresh is running, guards against overlap
+
+	lastCheck     time.Time
+	lastSourcesOK int
+	lastTested    int
+	lastReachable int
+}
+
+// Stats holds a point-in-time snapshot of the proxy pool and last check run.
+type Stats struct {
+	ActiveCount      int
+	BySource         map[string]int
+	LastRefresh      time.Time
+	LastCheck        time.Time
+	Refreshing       bool
+	RefreshInterval  time.Duration
+	PreferredCountry string
+	TotalSources     int
+	LastSourcesOK    int
+	LastTested       int
+	LastReachable    int
 }
 
 // Source defines a proxy list source
@@ -201,6 +221,7 @@ func (m *Manager) doRefresh(ctx context.Context) {
 	}
 
 	if len(allProxies) == 0 {
+		m.recordCheck(sourcesOK, 0, 0)
 		logutil.Warn(ctx, "Proxy: no proxies fetched from any source, keeping old pool")
 		return
 	}
@@ -217,17 +238,24 @@ func (m *Manager) doRefresh(ctx context.Context) {
 		}
 	}
 
+	testedCount := len(unique)
 	reachable := m.filterReachable(ctx, unique)
 	if len(reachable) == 0 {
+		m.recordCheck(sourcesOK, testedCount, 0)
 		logutil.Warn(ctx, "Proxy: no reachable proxies found, keeping old pool")
 		return
 	}
-	logutil.Debug(ctx, "Proxy: reachable candidates", "count", len(reachable), "tested", len(unique))
+	logutil.Debug(ctx, "Proxy: reachable candidates", "count", len(reachable), "tested", testedCount)
 	unique = reachable
 
+	now := time.Now()
 	m.mu.Lock()
 	m.pool = unique
-	m.lastRefresh = time.Now()
+	m.lastRefresh = now
+	m.lastCheck = now
+	m.lastSourcesOK = sourcesOK
+	m.lastTested = testedCount
+	m.lastReachable = len(unique)
 	m.mu.Unlock()
 
 	if m.store != nil {
@@ -421,6 +449,40 @@ func (m *Manager) PoolSize() int {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
 	return len(m.pool)
+}
+
+func (m *Manager) recordCheck(sourcesOK, tested, reachable int) {
+	m.mu.Lock()
+	m.lastCheck = time.Now()
+	m.lastSourcesOK = sourcesOK
+	m.lastTested = tested
+	m.lastReachable = reachable
+	m.mu.Unlock()
+}
+
+// Stats returns a point-in-time snapshot of the proxy pool and last check run.
+func (m *Manager) Stats() Stats {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+
+	sourceCount := make(map[string]int)
+	for _, p := range m.pool {
+		sourceCount[p.Source]++
+	}
+
+	return Stats{
+		ActiveCount:      len(m.pool),
+		BySource:         sourceCount,
+		LastRefresh:      m.lastRefresh,
+		LastCheck:        m.lastCheck,
+		Refreshing:       m.refreshing,
+		RefreshInterval:  m.refreshInterval,
+		PreferredCountry: m.preferredCountry,
+		TotalSources:     len(m.sources),
+		LastSourcesOK:    m.lastSourcesOK,
+		LastTested:       m.lastTested,
+		LastReachable:    m.lastReachable,
+	}
 }
 
 // PoolStats returns a summary of the proxy pool

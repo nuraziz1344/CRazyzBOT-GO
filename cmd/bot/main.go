@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 	_ "time/tzdata"
 
 	_ "github.com/jackc/pgx/v5/stdlib"
@@ -28,6 +29,7 @@ import (
 )
 
 func main() {
+	startedAt := time.Now()
 	logutil.InitJSONLogger(os.Getenv("LOG_LEVEL"))
 	cfg := config.LoadConfig()
 
@@ -86,6 +88,7 @@ func main() {
 	religionHandler := commands.NewReligionHandler(prayerService)
 	utilityHandler := commands.NewUtilityHandler(shippingService)
 	downloaderHandler := commands.NewDownloaderHandler(downloaderService, proxyManager)
+	statsHandler := commands.NewStatsHandler(startedAt, proxyManager)
 
 	// Register commands
 	registry := commands.NewRegistry(subscriptionStore)
@@ -115,7 +118,7 @@ func main() {
 
 	registry.Register("proxystatus", downloaderHandler.HandleProxyStatus, "proxypool")
 	registry.Register("proxytest", downloaderHandler.HandleProxyTest)
-	registry.Register("subs", commands.HandleSubs, "subscribers", "subcount")
+	registry.Register("stats", statsHandler.HandleStats, "status", "stat")
 
 	// Initialize Handler
 	botHandler := handler.NewBotHandler(client, cfg, registry)

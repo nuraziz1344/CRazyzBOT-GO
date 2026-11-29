@@ -22,6 +22,10 @@ func HandlePing(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, ar
 
 func HandleHelp(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "Help command invoked", "from", msg.From.String())
+	helper.SendTextMessage(ctx, c, msg.From, buildHelpMessage(msg), msg.AsQuoted())
+}
+
+func buildHelpMessage(msg *dto.ParsedMsg) string {
 	helpText := `*CRazyzBOT Features*
 
 	*General*
@@ -64,7 +68,16 @@ func HandleHelp(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, ar
 
 	*Auto Features*
 	- Send a sticker in private chat to auto-convert it with /toimg
-	- Earthquake alerts and prayer reminders run automatically when configured for subscribed users
-	`
-	helper.SendTextMessage(ctx, c, msg.From, helpText, msg.AsQuoted())
+	- Earthquake alerts and prayer reminders run automatically when configured for subscribed users`
+
+	if isOwner(msg) {
+		helpText += `
+
+	*Owner*
+	- /stats (status, stat) - Show bot uptime, subscribers, proxy pool, and runtime stats
+	- /proxystatus (proxypool) - Show proxy pool breakdown by source
+	- /proxytest - Test a random proxy from the pool`
+	}
+
+	return helpText
 }
