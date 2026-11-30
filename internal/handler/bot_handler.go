@@ -46,6 +46,13 @@ func (h *BotHandler) handleMessage(msg *events.Message) {
 	if !ok {
 		return
 	}
+	if sticker, ok := (*parsedMsg.Media).(*waE2E.StickerMessage); ok && sticker.GetAudioMessage() != nil {
+		alternateChat := msg.Info.RecipientAlt
+		if !msg.Info.IsFromMe && !msg.Info.IsGroup {
+			alternateChat = msg.Info.SenderAlt
+		}
+		helper.RememberStickerAudio(h.client, parsedMsg.From, alternateChat, parsedMsg.StanzaID, sticker)
+	}
 
 	logutil.Debug(ctx, "Incoming message",
 		"msgID", parsedMsg.StanzaID,

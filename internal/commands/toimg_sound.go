@@ -16,6 +16,13 @@ import (
 )
 
 func soundStickerToMP4(ctx context.Context, visual, audio []byte) ([]byte, error) {
+	if len(audio) == 0 {
+		return nil, errors.New("empty sticker audio")
+	}
+	return stickerToMP4(ctx, visual, audio)
+}
+
+func stickerToMP4(ctx context.Context, visual, audio []byte) ([]byte, error) {
 	delays, err := webPFrameDelays(visual)
 	if err != nil {
 		return nil, fmt.Errorf("read WebP timing: %w", err)
@@ -24,22 +31,25 @@ func soundStickerToMP4(ctx context.Context, visual, audio []byte) ([]byte, error
 		delays = []int64{0}
 	}
 
-	dir, err := os.MkdirTemp("", "toimg-sound-*")
+	dir, err := os.MkdirTemp("", "toimg-mp4-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
 
-	audioPath := filepath.Join(dir, "audio")
-	if err := os.WriteFile(audioPath, audio, 0600); err != nil {
-		return nil, err
-	}
-	audioSeconds, err := helper.GetVideoDurationContext(ctx, audioPath)
-	if err != nil {
-		return nil, fmt.Errorf("probe sticker audio duration: %w", err)
-	}
-	if !(audioSeconds > 0) || math.IsInf(audioSeconds, 1) {
-		return nil, fmt.Errorf("invalid sticker audio duration: %v", audioSeconds)
+	var audioSeconds float64
+	if audio != nil {
+		audioPath := filepath.Join(dir, "audio")
+		if err := os.WriteFile(audioPath, audio, 0600); err != nil {
+			return nil, err
+		}
+		audioSeconds, err = helper.GetVideoDurationContext(ctx, audioPath)
+		if err != nil {
+			return nil, fmt.Errorf("probe sticker audio duration: %w", err)
+		}
+		if !(audioSeconds > 0) || math.IsInf(audioSeconds, 1) {
+			return nil, fmt.Errorf("invalid sticker audio duration: %v", audioSeconds)
+		}
 	}
 	if err := os.WriteFile(filepath.Join(dir, "sticker.webp"), visual, 0600); err != nil {
 		return nil, err
@@ -80,12 +90,16 @@ func soundStickerToMP4(ctx context.Context, visual, audio []byte) ([]byte, error
 	// that frame until both the animation and audio have ended.
 	lastMS := max(delays[last], int64(math.Ceil(audioSeconds*1000))-elapsedMS, 1)
 	lastDuration := fmt.Sprintf("setts=duration='if(eq(N,%d),%d,DURATION)'", last, lastMS)
-	if err := run("ffmpeg", "-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
-		"-f", "concat", "-safe", "0", "-i", "frames.ffconcat", "-i", "audio",
-		"-map", "0:v:0", "-map", "1:a:0", "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+	args := []string{"-nostdin", "-v", "error", "-xerror", "-abort_on", "empty_output_stream",
+		"-f", "concat", "-safe", "0", "-i", "frames.ffconcat"}
+	if audio != nil {
+		args = append(args, "-i", "audio", "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac")
+	}
+	args = append(args, "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2",
 		"-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "0", "-fps_mode", "vfr",
 		"-enc_time_base:v", "1:1000", "-video_track_timescale", "1000", "-x264-params", "fps=25/1",
-		"-bsf:v", lastDuration, "-c:a", "aac", "-movflags", "+faststart", "output.mp4"); err != nil {
+		"-bsf:v", lastDuration, "-movflags", "+faststart", "output.mp4")
+	if err := run("ffmpeg", args...); err != nil {
 		return nil, err
 	}
 	return os.ReadFile(filepath.Join(dir, "output.mp4"))

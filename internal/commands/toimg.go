@@ -19,21 +19,32 @@ import (
 
 const toImgTimeout = 60 * time.Second
 
-func getSticker(msg *dto.ParsedMsg) *waE2E.StickerMessage {
-	if msg.MediaType != dto.MediaSticker && msg.MediaType != dto.MediaAnimatedSticker && msg.QuotedMessage != nil {
-		quoted := helper.ParseQuotedMessage(msg.QuotedMessage)
-		msg = &quoted
+func getSticker(c *whatsmeow.Client, msg *dto.ParsedMsg) (*waE2E.StickerMessage, *waE2E.AudioMessage) {
+	if msg.MediaType == dto.MediaSticker || msg.MediaType == dto.MediaAnimatedSticker {
+		if msg.Media == nil {
+			return nil, nil
+		}
+		sticker, _ := (*msg.Media).(*waE2E.StickerMessage)
+		return sticker, sticker.GetAudioMessage()
 	}
-	if msg.Media == nil || (msg.MediaType != dto.MediaSticker && msg.MediaType != dto.MediaAnimatedSticker) {
-		return nil
+	if msg.QuotedMessage == nil {
+		return nil, nil
 	}
-	sticker, _ := (*msg.Media).(*waE2E.StickerMessage)
-	return sticker
+	quoted := helper.ParseQuotedMessage(msg.QuotedMessage)
+	sticker, _ := (*quoted.Media).(*waE2E.StickerMessage)
+
+	sound := sticker.GetAudioMessage()
+	if sticker != nil && msg.QuotedStanzaID != nil && (sound.GetDirectPath() == "" || len(sound.GetFileSHA256()) == 0) {
+		if original := helper.FindStickerAudio(c, msg.From, *msg.QuotedStanzaID, sticker.GetFileSHA256()); original != nil {
+			sound = original
+		}
+	}
+	return sticker, sound
 }
 
 func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, args string, store storage.Store) {
 	logutil.Debug(ctx, "ToImg command", "from", msg.From.String())
-	sticker := getSticker(msg)
+	sticker, sound := getSticker(c, msg)
 	if sticker == nil {
 		helper.SendTextMessage(ctx, c, msg.From, "Please send a sticker or reply to a sticker with this command.", &dto.Quoted{
 			QuotedMessage: msg.Message,
@@ -55,7 +66,6 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 		return
 	}
 
-	sound := sticker.GetAudioMessage()
 	var out []byte
 	var animated bool
 	if sound != nil {
@@ -69,7 +79,7 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 	} else {
 		animated = isAnimated(convertCtx, visual)
 		if animated {
-			out, err = toMp4(convertCtx, visual)
+			out, err = stickerToMP4(convertCtx, visual, nil)
 		} else {
 			out, err = toImg(convertCtx, visual)
 		}
@@ -115,38 +125,6 @@ func toImg(ctx context.Context, b []byte) ([]byte, error) {
 	if err != nil {
 		if ctx.Err() != nil {
 			return nil, fmt.Errorf("ffmpeg toImg: %w (%v)", ctx.Err(), err)
-		}
-		return nil, err
-	}
-
-	defer os.Remove(tempOutput)
-	b, err = os.ReadFile(tempOutput)
-	if err != nil {
-		return nil, err
-	}
-
-	return b, nil
-}
-
-func toMp4(ctx context.Context, b []byte) ([]byte, error) {
-	tempInput := helper.Temp(".webp")
-	tempOutput := helper.Temp(".mp4")
-
-	iMagick, err := exec.LookPath("magick")
-	if err != nil {
-		return nil, err
-	}
-
-	err = os.WriteFile(tempInput, b, 0644)
-	if err != nil {
-		return nil, err
-	}
-
-	defer os.Remove(tempInput)
-	err = exec.CommandContext(ctx, iMagick, "convert", tempInput, tempOutput).Run()
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("magick toMp4: %w (%v)", ctx.Err(), err)
 		}
 		return nil, err
 	}
