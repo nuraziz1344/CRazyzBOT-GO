@@ -106,6 +106,7 @@ func SendImageMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, 
 		Mimetype:      proto.String("image/png"),
 		DirectPath:    &res.DirectPath,
 		FileLength:    &res.FileLength,
+		JPEGThumbnail: generateThumbnail(ctx, *media, whatsmeow.MediaImage),
 	}
 
 	if quoted != nil {
@@ -135,6 +136,7 @@ func SendImageMessageWithCaption(ctx context.Context, c *whatsmeow.Client, from 
 		Mimetype:      proto.String("image/png"),
 		DirectPath:    &res.DirectPath,
 		FileLength:    &res.FileLength,
+		JPEGThumbnail: generateThumbnail(ctx, *media, whatsmeow.MediaImage),
 	}
 
 	if caption != "" {
@@ -169,6 +171,7 @@ func SendGifMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, me
 		MediaKey:      res.MediaKey,
 		DirectPath:    &res.DirectPath,
 		GifPlayback:   proto.Bool(true),
+		JPEGThumbnail: generateThumbnail(ctx, *media, whatsmeow.MediaVideo),
 	}
 
 	if quoted != nil {
@@ -197,6 +200,7 @@ func SendVideoMessage(ctx context.Context, c *whatsmeow.Client, from types.JID, 
 		FileLength:    &res.FileLength,
 		MediaKey:      res.MediaKey,
 		DirectPath:    &res.DirectPath,
+		JPEGThumbnail: generateThumbnail(ctx, *media, whatsmeow.MediaVideo),
 	}
 
 	if caption != "" {
