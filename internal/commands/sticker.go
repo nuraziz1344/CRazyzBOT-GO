@@ -308,6 +308,19 @@ func HandleSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg,
 		return
 	}
 
+	if svc := getStickerCollectionService(); svc != nil {
+		bytesCopy := append([]byte(nil), res...)
+		senderID := msg.Phone
+		animated := isAnimated
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if _, err := svc.SaveBotSticker(bgCtx, senderID, bytesCopy, animated, nil, 0); err != nil {
+				logutil.Warn(bgCtx, "Failed to save bot sticker to collection", "error", err)
+			}
+		}()
+	}
+
 	sendStickerDurationNotice(ctx, c, msg, "/sticker", decision, cfg)
 }
 

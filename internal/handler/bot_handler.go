@@ -10,6 +10,7 @@ import (
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
 	"crazyzbot-go/internal/logutil"
+	"crazyzbot-go/internal/services/stickercollection"
 
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waE2E"
@@ -18,8 +19,9 @@ import (
 )
 
 type BotHandler struct {
-	client   *whatsmeow.Client
-	registry *commands.Registry
+	client         *whatsmeow.Client
+	registry       *commands.Registry
+	stickerService *stickercollection.Service
 }
 
 func NewBotHandler(client *whatsmeow.Client, _ *config.Config, registry *commands.Registry) *BotHandler {
@@ -27,6 +29,15 @@ func NewBotHandler(client *whatsmeow.Client, _ *config.Config, registry *command
 		client:   client,
 		registry: registry,
 	}
+}
+
+// SetStickerCollectionService attaches an optional sticker collection service for
+// tracking incoming stickers asynchronously.
+func (h *BotHandler) SetStickerCollectionService(svc *stickercollection.Service) {
+	if h == nil {
+		return
+	}
+	h.stickerService = svc
 }
 
 func (h *BotHandler) EventHandler(evt any) {
@@ -46,12 +57,58 @@ func (h *BotHandler) handleMessage(msg *events.Message) {
 	if !ok {
 		return
 	}
-	if sticker, ok := (*parsedMsg.Media).(*waE2E.StickerMessage); ok && sticker.GetAudioMessage() != nil {
-		alternateChat := msg.Info.RecipientAlt
-		if !msg.Info.IsFromMe && !msg.Info.IsGroup {
-			alternateChat = msg.Info.SenderAlt
+	if parsedMsg.Media != nil && *parsedMsg.Media != nil {
+		if sticker, ok := (*parsedMsg.Media).(*waE2E.StickerMessage); ok {
+			if sticker.GetAudioMessage() != nil {
+				alternateChat := msg.Info.RecipientAlt
+				if !msg.Info.IsFromMe && !msg.Info.IsGroup {
+					alternateChat = msg.Info.SenderAlt
+				}
+				helper.RememberStickerAudio(h.client, parsedMsg.From, alternateChat, parsedMsg.StanzaID, sticker)
+			}
+
+			if !msg.Info.IsFromMe && h.stickerService != nil && len(sticker.GetFileSHA256()) > 0 {
+				svc := h.stickerService
+				senderID := parsedMsg.Phone
+				visualSHA := append([]byte(nil), sticker.GetFileSHA256()...)
+				audio := sticker.GetAudioMessage()
+				var audioSHA []byte
+				var audioSeconds float64
+				if audio != nil {
+					audioSHA = append([]byte(nil), audio.GetFileSHA256()...)
+					audioSeconds = float64(audio.GetSeconds())
+				}
+				isAnimated := sticker.GetIsAnimated() || audio != nil
+				go func() {
+					bgCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+					defer cancel()
+					if _, _, err := svc.TrackAndMaybeCollect(
+						bgCtx,
+						senderID,
+						visualSHA,
+						audioSHA,
+						isAnimated,
+						audioSeconds,
+						func(dlCtx context.Context) ([]byte, []byte, error) {
+							webp, err := h.client.Download(dlCtx, sticker)
+							if err != nil {
+								return nil, nil, err
+							}
+							var audioBytes []byte
+							if audio != nil {
+								audioBytes, err = h.client.Download(dlCtx, audio)
+								if err != nil {
+									return nil, nil, err
+								}
+							}
+							return webp, audioBytes, nil
+						},
+					); err != nil {
+						logutil.Warn(bgCtx, "Failed to track incoming sticker", "error", err)
+					}
+				}()
+			}
 		}
-		helper.RememberStickerAudio(h.client, parsedMsg.From, alternateChat, parsedMsg.StanzaID, sticker)
 	}
 
 	logutil.Debug(ctx, "Incoming message",

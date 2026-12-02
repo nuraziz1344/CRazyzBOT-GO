@@ -25,6 +25,7 @@ import (
 	"crazyzbot-go/internal/services/minecraft"
 	"crazyzbot-go/internal/services/prayer"
 	"crazyzbot-go/internal/services/shipping"
+	"crazyzbot-go/internal/services/stickercollection"
 	"crazyzbot-go/internal/storage"
 )
 
@@ -82,6 +83,8 @@ func main() {
 	}
 	downloaderService := downloader.NewService(downloaderOpts...)
 	earthquakeService := earthquake.NewServiceWithConfig(earthquake.Config{MinMagnitude: cfg.EarthquakeMinMagnitude})
+	stickerService := stickercollection.NewService(subscriptionStore, stickercollection.LoadConfigFromEnv())
+	commands.SetStickerCollectionService(stickerService)
 
 	// Initialize Handlers
 	gameHandler := commands.NewGameHandler(minecraftService)
@@ -89,6 +92,7 @@ func main() {
 	utilityHandler := commands.NewUtilityHandler(shippingService)
 	downloaderHandler := commands.NewDownloaderHandler(downloaderService, proxyManager)
 	statsHandler := commands.NewStatsHandler(startedAt, proxyManager)
+	stickerCollectionHandler := commands.NewStickerCollectionHandler(stickerService)
 
 	// Register commands
 	registry := commands.NewRegistry(subscriptionStore)
@@ -97,6 +101,9 @@ func main() {
 	registry.Register("sticker", commands.HandleSticker, "s", "stiker")
 	registry.Register("soundsticker", commands.HandleSoundSticker, "ss", "soundstiker")
 	registry.Register("toimg", commands.HandleToImg)
+	registry.Register("skatalog", stickerCollectionHandler.HandleCatalog, "sk", "katalog", "stickerkatalog")
+	registry.Register("sget", stickerCollectionHandler.HandleGetSticker, "sg", "getsticker")
+	registry.Register("srandom", stickerCollectionHandler.HandleRandomSticker, "sr", "gacha", "sgacha")
 	registry.Register("tagall", commands.HandleTagAll, "all", "everyone")
 
 	registry.Register("minecraft", gameHandler.HandleMinecraft, "mc")
@@ -122,6 +129,7 @@ func main() {
 
 	// Initialize Handler
 	botHandler := handler.NewBotHandler(client, cfg, registry)
+	botHandler.SetStickerCollectionService(stickerService)
 	client.AddEventHandler(botHandler.EventHandler)
 
 	if client.Store.ID == nil {

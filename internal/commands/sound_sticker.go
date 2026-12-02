@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"crazyzbot-go/internal/dto"
 	"crazyzbot-go/internal/helper"
@@ -177,6 +178,20 @@ func HandleSoundSticker(ctx context.Context, c *whatsmeow.Client, msg *dto.Parse
 		logutil.Error(ctx, "Error sending sound sticker", "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
+	}
+
+	if svc := getStickerCollectionService(); svc != nil {
+		webpCopy := append([]byte(nil), webp...)
+		oggCopy := append([]byte(nil), ogg...)
+		senderID := msg.Phone
+		dur := seconds
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if _, err := svc.SaveBotSticker(bgCtx, senderID, webpCopy, true, oggCopy, dur); err != nil {
+				logutil.Warn(bgCtx, "Failed to save bot sound sticker to collection", "error", err)
+			}
+		}()
 	}
 
 	sendStickerDurationNotice(ctx, c, msg, "/soundsticker", decision, cfg)

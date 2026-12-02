@@ -67,9 +67,11 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 	}
 
 	var out []byte
+	var audio []byte
 	var animated bool
 	if sound != nil {
-		audio, downloadErr := c.Download(convertCtx, sound)
+		var downloadErr error
+		audio, downloadErr = c.Download(convertCtx, sound)
 		if downloadErr != nil {
 			logutil.Error(ctx, "Failed to download sticker audio", "error", downloadErr)
 			helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
@@ -83,6 +85,37 @@ func HandleToImg(ctx context.Context, c *whatsmeow.Client, msg *dto.ParsedMsg, a
 		} else {
 			out, err = toImg(convertCtx, visual)
 		}
+	}
+
+	if svc := getStickerCollectionService(); svc != nil && len(sticker.GetFileSHA256()) > 0 {
+		senderID := msg.Phone
+		visualSHA := append([]byte(nil), sticker.GetFileSHA256()...)
+		var audioSHA []byte
+		var audioSeconds float64
+		if sound != nil {
+			audioSHA = append([]byte(nil), sound.GetFileSHA256()...)
+			audioSeconds = float64(sound.GetSeconds())
+		}
+		isAnim := sound != nil || animated
+		visualCopy := append([]byte(nil), visual...)
+		audioCopy := append([]byte(nil), audio...)
+		go func() {
+			bgCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			if _, _, trackErr := svc.TrackAndMaybeCollect(
+				bgCtx,
+				senderID,
+				visualSHA,
+				audioSHA,
+				isAnim,
+				audioSeconds,
+				func(context.Context) ([]byte, []byte, error) {
+					return visualCopy, audioCopy, nil
+				},
+			); trackErr != nil {
+				logutil.Warn(bgCtx, "Failed to track sticker in toimg", "error", trackErr)
+			}
+		}()
 	}
 
 	if err != nil {
