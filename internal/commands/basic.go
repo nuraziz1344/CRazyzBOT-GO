@@ -39,7 +39,7 @@ func buildHelpMessage(msg *dto.ParsedMsg) string {
 	- /ocr - Extract text from an image
 
 	*Sticker Collection*
-	- /skatalog (sk, katalog, stickerkatalog) [page] - Browse popular and bot-created stickers
+	- /skatalog (sk, katalog, stickerkatalog) - Browse popular and bot-created stickers
 	- /sget (sg, getsticker) <id...> - Get up to 5 stickers by catalog ID
 	- /srandom (sr, gacha, sgacha) [bot|umum|anim|sound] - Get a random sticker from the collection
 

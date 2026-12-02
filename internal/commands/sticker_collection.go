@@ -53,22 +53,6 @@ type catalogGridBatch struct {
 	Caption string
 }
 
-func parseCatalogPage(args string) (int, error) {
-	trimmed := strings.TrimSpace(args)
-	if trimmed == "" {
-		return 1, nil
-	}
-	fields := strings.Fields(trimmed)
-	if len(fields) != 1 {
-		return 0, errors.New("invalid page argument")
-	}
-	page, err := strconv.Atoi(fields[0])
-	if err != nil || page <= 0 {
-		return 0, errors.New("page must be a positive integer")
-	}
-	return page, nil
-}
-
 func parseGetStickerIDs(args string) ([]int64, error) {
 	fields := strings.Fields(args)
 	if len(fields) == 0 {
@@ -132,53 +116,35 @@ func toGridItems(records []storage.StickerRecord) []stickercollection.GridItem {
 	return items
 }
 
-func totalCatalogPages(total int) int {
-	if total <= 0 {
-		return 1
-	}
-	return (total + catalogPageSize - 1) / catalogPageSize
-}
-
 func buildCatalogBatches(
-	page int,
 	popular []storage.StickerRecord,
-	totalPopular int,
 	botStickers []storage.StickerRecord,
-	totalBot int,
 ) []catalogGridBatch {
 	batches := make([]catalogGridBatch, 0, 2)
 
 	if len(popular) > 0 {
-		totalPopPages := totalCatalogPages(totalPopular)
 		batches = append(batches, catalogGridBatch{
 			Items: toGridItems(popular),
 			Options: stickercollection.GridOptions{
-				Title:    fmt.Sprintf("STICKER POPULER (HAL %d/%d)", page, totalPopPages),
+				Title:    "STICKER POPULER",
 				Subtitle: "Kirim /sget <id> untuk ambil sticker",
 				Columns:  catalogColumns,
 				Rows:     catalogRows,
 			},
-			Caption: fmt.Sprintf(
-				"Sticker Populer (Hal %d/%d, total %d). Kirim /sget <id> untuk ambil sticker.",
-				page, totalPopPages, totalPopular,
-			),
+			Caption: "Sticker Populer. Kirim /sget <id> untuk ambil sticker.",
 		})
 	}
 
 	if len(botStickers) > 0 {
-		totalBotPages := totalCatalogPages(totalBot)
 		batches = append(batches, catalogGridBatch{
 			Items: toGridItems(botStickers),
 			Options: stickercollection.GridOptions{
-				Title:    fmt.Sprintf("STICKER BUATAN BOT (HAL %d/%d)", page, totalBotPages),
+				Title:    "STICKER BUATAN BOT",
 				Subtitle: "Kirim /sget <id> untuk ambil sticker",
 				Columns:  catalogColumns,
 				Rows:     catalogRows,
 			},
-			Caption: fmt.Sprintf(
-				"Sticker Buatan Bot (Hal %d/%d, total %d). Kirim /sget <id> untuk ambil sticker.",
-				page, totalBotPages, totalBot,
-			),
+			Caption: "Sticker Buatan Bot. Kirim /sget <id> untuk ambil sticker.",
 		})
 	}
 
@@ -208,34 +174,23 @@ func (h *StickerCollectionHandler) HandleCatalog(ctx context.Context, c *whatsme
 		return
 	}
 
-	page, err := parseCatalogPage(args)
-	if err != nil {
-		helper.SendTextMessage(ctx, c, msg.From, "Halaman tidak valid. Contoh: /skatalog atau /skatalog 2.", msg.AsQuoted())
-		return
-	}
-
-	offset := (page - 1) * catalogPageSize
-	popular, totalPopular, err := h.service.ListPopular(ctx, catalogPageSize, offset)
+	popular, _, err := h.service.ListPopular(ctx, catalogPageSize, 0)
 	if err != nil {
 		logutil.Error(ctx, "Failed to list popular stickers", "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
-	botStickers, totalBot, err := h.service.ListBot(ctx, catalogPageSize, offset)
+	botStickers, _, err := h.service.ListBot(ctx, catalogPageSize, 0)
 	if err != nil {
 		logutil.Error(ctx, "Failed to list bot stickers", "error", err)
 		helper.SendTextMessage(ctx, c, msg.From, logutil.UserError(ctx), msg.AsQuoted())
 		return
 	}
 
-	batches := buildCatalogBatches(page, popular, totalPopular, botStickers, totalBot)
+	batches := buildCatalogBatches(popular, botStickers)
 	if len(batches) == 0 {
-		if page > 1 {
-			helper.SendTextMessage(ctx, c, msg.From, fmt.Sprintf("Halaman %d tidak memiliki sticker. Coba /skatalog untuk kembali ke halaman 1.", page), msg.AsQuoted())
-		} else {
-			helper.SendTextMessage(ctx, c, msg.From, "Koleksi sticker masih kosong.", msg.AsQuoted())
-		}
+		helper.SendTextMessage(ctx, c, msg.From, "Koleksi sticker masih kosong.", msg.AsQuoted())
 		return
 	}
 
