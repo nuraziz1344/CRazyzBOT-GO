@@ -89,6 +89,19 @@ func createTables(ctx context.Context, db *sql.DB) error {
 		return fmt.Errorf("failed to create proxy_pool index: %w", err)
 	}
 
+	if _, err := db.ExecContext(ctx, stickersTable); err != nil {
+		return fmt.Errorf("failed to create stickers table: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, stickerSendersTable); err != nil {
+		return fmt.Errorf("failed to create sticker_senders table: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, stickersPublishedSourcePopularIndex); err != nil {
+		return fmt.Errorf("failed to create stickers popular index: %w", err)
+	}
+	if _, err := db.ExecContext(ctx, stickersContentHashIndex); err != nil {
+		return fmt.Errorf("failed to create stickers content_hash index: %w", err)
+	}
+
 	return nil
 }
 

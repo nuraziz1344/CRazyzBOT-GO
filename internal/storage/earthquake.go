@@ -71,6 +71,7 @@ type Store interface {
 	SubscriptionStore
 	EarthquakeEventStore
 	ProxyStore
+	StickerStore
 }
 
 func (s *PostgresSubscriptionStore) SaveEarthquakeEvent(ctx context.Context, ev *EarthquakeEvent) (bool, error) {
