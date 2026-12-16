@@ -82,7 +82,10 @@ func main() {
 		downloaderOpts = append(downloaderOpts, downloader.WithProxyManager(proxyManager))
 	}
 	downloaderService := downloader.NewService(downloaderOpts...)
-	earthquakeService := earthquake.NewServiceWithConfig(earthquake.Config{MinMagnitude: cfg.EarthquakeMinMagnitude})
+	earthquakeService := earthquake.NewServiceWithConfig(earthquake.Config{
+		MinMagnitude: cfg.EarthquakeMinMagnitude,
+		MaxEventAge:  cfg.EarthquakeMaxEventAge,
+	})
 	stickerService := stickercollection.NewService(subscriptionStore, stickercollection.LoadConfigFromEnv())
 	commands.SetStickerCollectionService(stickerService)
 

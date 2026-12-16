@@ -9,7 +9,10 @@ import (
 	"crazyzbot-go/internal/logutil"
 )
 
-const defaultEarthquakeMinMagnitude = 3.5
+const (
+	defaultEarthquakeMinMagnitude = 3.5
+	defaultEarthquakeMaxEventAge  = 15 * time.Minute
+)
 
 var exitFunc = os.Exit
 
@@ -18,6 +21,7 @@ type Config struct {
 	LogLevel               string
 	CommandPrefix          string
 	EarthquakeMinMagnitude float64
+	EarthquakeMaxEventAge  time.Duration
 
 	// Proxy configuration
 	ProxyEnabled         bool
@@ -53,6 +57,15 @@ func LoadConfig() *Config {
 		}
 	}
 
+	maxEventAge := defaultEarthquakeMaxEventAge
+	if raw := os.Getenv("EARTHQUAKE_MAX_EVENT_AGE"); raw != "" {
+		if parsed, err := time.ParseDuration(raw); err == nil && parsed > 0 {
+			maxEventAge = parsed
+		} else {
+			slog.Warn("Invalid EARTHQUAKE_MAX_EVENT_AGE, using default", "value", raw, "default", defaultEarthquakeMaxEventAge.String())
+		}
+	}
+
 	// Proxy config
 	proxyCountry := os.Getenv("PROXY_COUNTRY")
 	proxyEnabled := os.Getenv("PROXY_ENABLED")
@@ -82,6 +95,7 @@ func LoadConfig() *Config {
 		LogLevel:               logLevel,
 		CommandPrefix:          prefix,
 		EarthquakeMinMagnitude: minMagnitude,
+		EarthquakeMaxEventAge:  maxEventAge,
 		ProxyEnabled:           proxyEnabled == "true" || proxyEnabled == "1",
 		ProxyCountry:           proxyCountry,
 		ProxyRefreshInterval:   refreshInterval,

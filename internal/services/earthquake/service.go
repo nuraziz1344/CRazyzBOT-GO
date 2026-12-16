@@ -16,6 +16,7 @@ import (
 const (
 	defaultEndpoint     = "https://data.bmkg.go.id/DataMKG/TEWS/autogempa.json"
 	defaultInterval     = 45 * time.Second
+	defaultMaxEventAge  = 15 * time.Minute
 	defaultMinMagnitude = 3.5
 	bmkgShakeMapBase    = "https://data.bmkg.go.id/DataMKG/TEWS/"
 )
@@ -93,6 +94,7 @@ func (e *Event) ToStorageEvent(eventTime time.Time, meetsThreshold bool) *storag
 type Config struct {
 	Endpoint     string
 	Interval     time.Duration
+	MaxEventAge  time.Duration
 	MinMagnitude float64
 }
 
@@ -100,6 +102,7 @@ type Service struct {
 	httpClient   *http.Client
 	endpoint     string
 	interval     time.Duration
+	maxEventAge  time.Duration
 	minMagnitude float64
 	etag         string
 	lastModified string
@@ -114,6 +117,10 @@ func NewServiceWithConfig(cfg Config) *Service {
 	if interval <= 0 {
 		interval = defaultInterval
 	}
+	maxEventAge := cfg.MaxEventAge
+	if maxEventAge <= 0 {
+		maxEventAge = defaultMaxEventAge
+	}
 	endpoint := cfg.Endpoint
 	if strings.TrimSpace(endpoint) == "" {
 		endpoint = defaultEndpoint
@@ -126,6 +133,7 @@ func NewServiceWithConfig(cfg Config) *Service {
 		httpClient:   &http.Client{Timeout: 7 * time.Second},
 		endpoint:     endpoint,
 		interval:     interval,
+		maxEventAge:  maxEventAge,
 		minMagnitude: minMagnitude,
 	}
 }
@@ -209,6 +217,10 @@ func (s *Service) GetShakeMap(ctx context.Context, fileName string) ([]byte, err
 
 func (s *Service) GetInterval() time.Duration {
 	return s.interval
+}
+
+func (s *Service) GetMaxEventAge() time.Duration {
+	return s.maxEventAge
 }
 
 // MeetsThreshold reports whether magnitude is above the configured minimum for notification.
